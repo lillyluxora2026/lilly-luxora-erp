@@ -12,6 +12,8 @@ export type HomepageSlide = {
     description: string
     ctaLabel: string
     ctaHref: string
+    secondaryCtaLabel: string
+    secondaryCtaHref: string
     imageUrl: string
     mobileImageUrl: string
 }
@@ -28,6 +30,10 @@ export type BannerSettings = {
     promise_title: string
     promise_description: string
     promise_image_url: string
+    promise_cta_label: string
+    promise_cta_href: string
+    promise_secondary_cta_label: string
+    promise_secondary_cta_href: string
 }
 
 type AppSettingsBannerRow = {
@@ -42,6 +48,10 @@ type AppSettingsBannerRow = {
     promise_title?: string | null
     promise_description?: string | null
     promise_image_url?: string | null
+    promise_cta_label?: string | null
+    promise_cta_href?: string | null
+    promise_secondary_cta_label?: string | null
+    promise_secondary_cta_href?: string | null
     hero_badge_text?: string | null
     hero_title?: string | null
     hero_highlight_text?: string | null
@@ -60,6 +70,8 @@ const defaultSlides: HomepageSlide[] = [
         description: 'Gold layers for everyday wear. Demi-fine jewellery made to live in.',
         ctaLabel: 'Shop the edit',
         ctaHref: '/category',
+        secondaryCtaLabel: 'Collections',
+        secondaryCtaHref: '/category',
         imageUrl: 'https://images.unsplash.com/photo-1599643478518-a784e5dc4c8f?w=1600&q=80',
         mobileImageUrl: 'https://images.unsplash.com/photo-1599643478518-a784e5dc4c8f?w=900&q=80',
     }
@@ -71,12 +83,16 @@ const defaultBannerSettings: BannerSettings = {
     announcement_text: '',
     announcement_link_label: '',
     announcement_link_href: '',
-    announcement_background: '#111111',
-    announcement_text_color: '#f5f5f5',
+    announcement_background: '#561E26',
+    announcement_text_color: '#F9F7F0',
     promise_kicker_text: 'Our Promise',
     promise_title: 'Gold That Lasts.',
     promise_description: 'Every piece in our collection is 18K gold-plated and anti-tarnish — built to maintain its shine through daily wear. No nickel, no compromises. Just timeless jewellery made for real life.',
     promise_image_url: 'https://images.unsplash.com/photo-1602173574767-37ac01994b2a?w=800&q=80',
+    promise_cta_label: 'Shop New Arrivals',
+    promise_cta_href: '/products?sort=new',
+    promise_secondary_cta_label: 'Our Story',
+    promise_secondary_cta_href: '/about',
 }
 
 function normalizeText(value: string | null | undefined, fallback = '') {
@@ -84,16 +100,26 @@ function normalizeText(value: string | null | undefined, fallback = '') {
     return normalized || fallback
 }
 
+// Preserve explicit empty strings ("") submitted by admins so optional UI elements can be cleared/hidden.
+function pickEditableText(value: string | null | undefined, fallback = '') {
+    if (typeof value === 'string') {
+        return value.trim()
+    }
+    return fallback
+}
+
 function normalizeSlide(row: Partial<HomepageSlide>, index: number): HomepageSlide {
     const imageUrl = normalizeText(row.imageUrl, defaultSlides[0].imageUrl)
     return {
         id: normalizeText(row.id, `hero-${index + 1}`),
-        badgeText: normalizeText(row.badgeText, defaultSlides[0].badgeText),
+        badgeText: pickEditableText(row.badgeText, defaultSlides[0].badgeText),
         title: normalizeText(row.title, defaultSlides[0].title),
-        highlightText: normalizeText(row.highlightText, defaultSlides[0].highlightText),
-        description: normalizeText(row.description, defaultSlides[0].description),
-        ctaLabel: normalizeText(row.ctaLabel, defaultSlides[0].ctaLabel),
-        ctaHref: normalizeText(row.ctaHref, defaultSlides[0].ctaHref),
+        highlightText: pickEditableText(row.highlightText, defaultSlides[0].highlightText),
+        description: pickEditableText(row.description, defaultSlides[0].description),
+        ctaLabel: pickEditableText(row.ctaLabel, defaultSlides[0].ctaLabel),
+        ctaHref: pickEditableText(row.ctaHref, defaultSlides[0].ctaHref),
+        secondaryCtaLabel: pickEditableText(row.secondaryCtaLabel, defaultSlides[0].secondaryCtaLabel),
+        secondaryCtaHref: pickEditableText(row.secondaryCtaHref, defaultSlides[0].secondaryCtaHref),
         imageUrl,
         mobileImageUrl: normalizeText(row.mobileImageUrl, imageUrl),
     }
@@ -105,14 +131,14 @@ function getFallbackSlides(row?: AppSettingsBannerRow | null): HomepageSlide[] {
     return [
         normalizeSlide({
             id: 'hero-1',
-            badgeText: row.hero_badge_text || undefined,
-            title: row.hero_title || undefined,
-            highlightText: row.hero_highlight_text || undefined,
-            description: row.hero_description || undefined,
-            ctaLabel: row.hero_cta_label || undefined,
-            ctaHref: row.hero_cta_href || undefined,
-            imageUrl: row.hero_image_url || undefined,
-            mobileImageUrl: row.hero_image_url || undefined,
+            badgeText: row.hero_badge_text ?? undefined,
+            title: row.hero_title ?? undefined,
+            highlightText: row.hero_highlight_text ?? undefined,
+            description: row.hero_description ?? undefined,
+            ctaLabel: row.hero_cta_label ?? undefined,
+            ctaHref: row.hero_cta_href ?? undefined,
+            imageUrl: row.hero_image_url ?? undefined,
+            mobileImageUrl: row.hero_image_url ?? undefined,
         }, 0),
     ]
 }
@@ -146,8 +172,9 @@ export async function getBannerSettings(): Promise<BannerSettings> {
 
     const { data, error } = await supabase
         .from('app_settings')
-        .select('homepage_slides, announcement_bar_enabled, announcement_text, announcement_link_label, announcement_link_href, announcement_background, announcement_text_color, promise_kicker_text, promise_title, promise_description, promise_image_url, hero_badge_text, hero_title, hero_highlight_text, hero_description, hero_cta_label, hero_cta_href, hero_image_url')
-        .single<AppSettingsBannerRow>()
+        .select('*')
+        .limit(1)
+        .maybeSingle<AppSettingsBannerRow>()
 
     if (error || !data) {
         return defaultBannerSettings
@@ -161,10 +188,20 @@ export async function getBannerSettings(): Promise<BannerSettings> {
         announcement_link_href: normalizeText(data.announcement_link_href),
         announcement_background: normalizeText(data.announcement_background, defaultBannerSettings.announcement_background),
         announcement_text_color: normalizeText(data.announcement_text_color, defaultBannerSettings.announcement_text_color),
-        promise_kicker_text: normalizeText(data.promise_kicker_text, defaultBannerSettings.promise_kicker_text),
+        promise_kicker_text: pickEditableText(data.promise_kicker_text, defaultBannerSettings.promise_kicker_text),
         promise_title: normalizeText(data.promise_title, defaultBannerSettings.promise_title),
-        promise_description: normalizeText(data.promise_description, defaultBannerSettings.promise_description),
+        promise_description: pickEditableText(data.promise_description, defaultBannerSettings.promise_description),
         promise_image_url: normalizeText(data.promise_image_url, defaultBannerSettings.promise_image_url),
+        promise_cta_label: pickEditableText(data.promise_cta_label, defaultBannerSettings.promise_cta_label),
+        promise_cta_href: pickEditableText(data.promise_cta_href, defaultBannerSettings.promise_cta_href),
+        promise_secondary_cta_label: pickEditableText(
+            data.promise_secondary_cta_label,
+            defaultBannerSettings.promise_secondary_cta_label
+        ),
+        promise_secondary_cta_href: pickEditableText(
+            data.promise_secondary_cta_href,
+            defaultBannerSettings.promise_secondary_cta_href
+        ),
     }
 }
 
@@ -175,7 +212,8 @@ export async function updateBannerSettings(formData: FormData) {
     const { data: current, error: currentError } = await supabase
         .from('app_settings')
         .select('id')
-        .single<{ id: string }>()
+        .limit(1)
+        .maybeSingle<{ id: string }>()
 
     if (currentError || !current?.id) {
         return { success: false, error: 'Settings not initialized.' }
@@ -193,7 +231,7 @@ export async function updateBannerSettings(formData: FormData) {
 
     const primarySlide = slides[0] || defaultSlides[0]
 
-    const payload = {
+    const basePayload = {
         homepage_slides: slides,
         announcement_bar_enabled: formData.get('announcement_bar_enabled') === 'true',
         announcement_text: normalizeText(formData.get('announcement_text') as string | null),
@@ -201,9 +239,9 @@ export async function updateBannerSettings(formData: FormData) {
         announcement_link_href: normalizeText(formData.get('announcement_link_href') as string | null),
         announcement_background: normalizeText(formData.get('announcement_background') as string | null, defaultBannerSettings.announcement_background),
         announcement_text_color: normalizeText(formData.get('announcement_text_color') as string | null, defaultBannerSettings.announcement_text_color),
-        promise_kicker_text: normalizeText(formData.get('promise_kicker_text') as string | null, defaultBannerSettings.promise_kicker_text),
+        promise_kicker_text: pickEditableText(formData.get('promise_kicker_text') as string | null, defaultBannerSettings.promise_kicker_text),
         promise_title: normalizeText(formData.get('promise_title') as string | null, defaultBannerSettings.promise_title),
-        promise_description: normalizeText(formData.get('promise_description') as string | null, defaultBannerSettings.promise_description),
+        promise_description: pickEditableText(formData.get('promise_description') as string | null, defaultBannerSettings.promise_description),
         promise_image_url: normalizeText(formData.get('promise_image_url') as string | null, defaultBannerSettings.promise_image_url),
         hero_badge_text: primarySlide.badgeText,
         hero_title: primarySlide.title,
@@ -215,18 +253,51 @@ export async function updateBannerSettings(formData: FormData) {
         updated_at: new Date().toISOString(),
     }
 
+    const extendedPayload = {
+        ...basePayload,
+        promise_cta_label: pickEditableText(formData.get('promise_cta_label') as string | null, defaultBannerSettings.promise_cta_label),
+        promise_cta_href: pickEditableText(formData.get('promise_cta_href') as string | null, defaultBannerSettings.promise_cta_href),
+        promise_secondary_cta_label: pickEditableText(
+            formData.get('promise_secondary_cta_label') as string | null,
+            defaultBannerSettings.promise_secondary_cta_label
+        ),
+        promise_secondary_cta_href: pickEditableText(
+            formData.get('promise_secondary_cta_href') as string | null,
+            defaultBannerSettings.promise_secondary_cta_href
+        ),
+    }
+
     const { error } = await supabase
         .from('app_settings')
-        .update(payload)
+        .update(extendedPayload)
         .eq('id', current.id)
 
+    let warning: string | undefined
     if (error) {
-        return { success: false, error: error.message }
+        const looksLikeMissingPromiseCtaColumn =
+            error.code === '42703' ||
+            error.code === 'PGRST204' ||
+            /promise_.*cta_/i.test(error.message || '')
+
+        if (!looksLikeMissingPromiseCtaColumn) {
+            return { success: false, error: error.message }
+        }
+
+        const { error: fallbackError } = await supabase
+            .from('app_settings')
+            .update(basePayload)
+            .eq('id', current.id)
+
+        if (fallbackError) {
+            return { success: false, error: fallbackError.message }
+        }
+
+        warning = 'Banner changes saved, but Brand Promise CTA buttons need the 20261211_add_banner_cta_fields.sql migration in Supabase.'
     }
 
     revalidatePath('/admin/banners')
     revalidatePath('/admin/settings')
     revalidatePath('/')
     revalidatePath('/category')
-    return { success: true }
+    return { success: true, warning }
 }

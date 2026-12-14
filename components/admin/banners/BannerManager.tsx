@@ -1,7 +1,7 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { BellRing, ChevronLeft, ChevronRight, ImagePlus, Plus, Save, Trash2 } from 'lucide-react'
+import { useId, useMemo, useState } from 'react'
+import { ArrowRight, BellRing, ChevronLeft, ChevronRight, ImagePlus, Plus, Save, Trash2 } from 'lucide-react'
 import Input from '@/components/ui/Input'
 import ImageUpload from '@/components/admin/ImageUpload'
 import { type BannerSettings, type HomepageSlide, updateBannerSettings } from '@/lib/actions/banner-actions'
@@ -12,23 +12,36 @@ type BannerManagerProps = {
 
 type TextareaProps = {
     label: string
+    name: string
     value: string
     onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => void
     rows?: number
     helperText?: string
 }
 
-function Textarea({ label, value, onChange, rows = 4, helperText }: TextareaProps) {
+function Textarea({ label, name, value, onChange, rows = 4, helperText }: TextareaProps) {
+    const id = useId()
+    const helperId = helperText ? `${id}-help` : undefined
+
     return (
         <div className="w-full">
-            <label className="mb-1.5 block text-sm font-medium text-gray-700">{label}</label>
+            <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-gray-700">
+                {label}
+            </label>
             <textarea
+                id={id}
+                name={name}
                 rows={rows}
+                aria-describedby={helperId}
                 className="block w-full rounded-lg border-[1.5px] border-gray-300 px-4 py-3 text-sm shadow-sm focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/25"
                 value={value}
                 onChange={onChange}
             />
-            {helperText ? <p className="mt-1.5 text-xs text-gray-500">{helperText}</p> : null}
+            {helperText ? (
+                <p id={helperId} className="mt-1.5 text-xs text-gray-500">
+                    {helperText}
+                </p>
+            ) : null}
         </div>
     )
 }
@@ -39,9 +52,11 @@ function createEmptySlide(nextIndex: number): HomepageSlide {
         badgeText: 'New Collection',
         title: 'Fresh Drop',
         highlightText: 'Live Now.',
-        description: 'Add slide copy, mobile image, and CTA for your next campaign.',
+        description: 'Add slide copy, mobile image, and CTAs for your next campaign.',
         ctaLabel: 'Shop Now',
         ctaHref: '/category',
+        secondaryCtaLabel: 'Collections',
+        secondaryCtaHref: '/category',
         imageUrl: 'https://images.unsplash.com/photo-1599643478518-a784e5dc4c8f?w=1600&q=80',
         mobileImageUrl: 'https://images.unsplash.com/photo-1599643478518-a784e5dc4c8f?w=900&q=80',
     }
@@ -51,7 +66,7 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
     const [settings, setSettings] = useState(initialSettings)
     const [selectedSlideIndex, setSelectedSlideIndex] = useState(0)
     const [saving, setSaving] = useState(false)
-    const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
+    const [feedback, setFeedback] = useState<{ tone: 'success' | 'warning' | 'error'; text: string } | null>(null)
 
     const selectedSlide = settings.slides[selectedSlideIndex] || settings.slides[0]
 
@@ -85,6 +100,10 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
         formData.append('promise_title', settings.promise_title)
         formData.append('promise_description', settings.promise_description)
         formData.append('promise_image_url', settings.promise_image_url)
+        formData.append('promise_cta_label', settings.promise_cta_label)
+        formData.append('promise_cta_href', settings.promise_cta_href)
+        formData.append('promise_secondary_cta_label', settings.promise_secondary_cta_label)
+        formData.append('promise_secondary_cta_href', settings.promise_secondary_cta_href)
 
         const result = await updateBannerSettings(formData)
         setSaving(false)
@@ -94,23 +113,56 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
             return
         }
 
+        if (result.warning) {
+            setFeedback({ tone: 'warning', text: result.warning })
+            return
+        }
+
         setFeedback({ tone: 'success', text: 'Banner settings updated.' })
     }
 
     return (
-        <div className="space-y-6">
-            <div className="flex items-center gap-4">
-                <div className="rounded-xl bg-gray-900 p-3 text-white">
-                    <ImagePlus className="h-6 w-6" />
+        <form
+            className="space-y-6"
+            onSubmit={(event) => {
+                event.preventDefault()
+                void handleSave()
+            }}
+        >
+            <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                    <div className="rounded-xl bg-gray-900 p-3 text-white">
+                        <ImagePlus className="h-6 w-6" />
+                    </div>
+                    <div>
+                        <h1 className="text-2xl font-bold text-gray-900">Banner Management</h1>
+                        <p className="text-sm text-gray-500">
+                            Manage the announcement bar, homepage carousel slides, CTAs, and brand promise section.
+                        </p>
+                    </div>
                 </div>
-                <div>
-                    <h1 className="text-2xl font-bold text-gray-900">Banner Management</h1>
-                    <p className="text-sm text-gray-500">Manage the homepage carousel, mobile banners, announcement bar, and promise section.</p>
-                </div>
+                <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center rounded-lg bg-gray-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-black disabled:opacity-50"
+                >
+                    <Save className="mr-2 h-4 w-4" />
+                    {saving ? 'Saving...' : 'Save Banner Settings'}
+                </button>
             </div>
 
             {feedback ? (
-                <div className={`rounded-xl border px-4 py-3 text-sm ${feedback.tone === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
+                <div
+                    role="status"
+                    aria-live="polite"
+                    className={`rounded-xl border px-4 py-3 text-sm ${
+                        feedback.tone === 'success'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : feedback.tone === 'warning'
+                                ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                : 'border-rose-200 bg-rose-50 text-rose-700'
+                    }`}
+                >
                     {feedback.text}
                 </div>
             ) : null}
@@ -130,6 +182,7 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                         <label className="flex items-center gap-3 rounded-lg border border-gray-200 px-4 py-3 text-sm text-gray-700">
                             <input
                                 type="checkbox"
+                                name="announcement_bar_enabled"
                                 checked={settings.announcement_bar_enabled}
                                 onChange={(event) => setSettings((current) => ({ ...current, announcement_bar_enabled: event.target.checked }))}
                             />
@@ -137,6 +190,7 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                         </label>
                         <Textarea
                             label="Announcement Text"
+                            name="announcement_text"
                             value={settings.announcement_text}
                             onChange={(event) => setSettings((current) => ({ ...current, announcement_text: event.target.value }))}
                             rows={3}
@@ -144,29 +198,42 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                         <div className="grid gap-4 md:grid-cols-2">
                             <Input
                                 label="Link Label"
+                                name="announcement_link_label"
                                 value={settings.announcement_link_label}
                                 onChange={(event) => setSettings((current) => ({ ...current, announcement_link_label: event.target.value }))}
                                 placeholder="Shop now"
                             />
                             <Input
                                 label="Link Href"
+                                name="announcement_link_href"
                                 value={settings.announcement_link_href}
                                 onChange={(event) => setSettings((current) => ({ ...current, announcement_link_href: event.target.value }))}
                                 placeholder="/category/new-arrivals"
+                                autoCorrect="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
                             />
                         </div>
                         <div className="grid gap-4 md:grid-cols-2">
                             <Input
                                 label="Background Color"
+                                name="announcement_background"
                                 value={settings.announcement_background}
                                 onChange={(event) => setSettings((current) => ({ ...current, announcement_background: event.target.value }))}
-                                placeholder="#111111"
+                                placeholder="#561E26"
+                                autoCorrect="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
                             />
                             <Input
                                 label="Text Color"
+                                name="announcement_text_color"
                                 value={settings.announcement_text_color}
                                 onChange={(event) => setSettings((current) => ({ ...current, announcement_text_color: event.target.value }))}
-                                placeholder="#f5f5f5"
+                                placeholder="#F9F7F0"
+                                autoCorrect="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
                             />
                         </div>
                     </div>
@@ -174,8 +241,8 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                         <div
                             className="flex min-h-[124px] flex-col items-center justify-center gap-2 px-6 py-5 text-center"
                             style={{
-                                backgroundColor: settings.announcement_background || '#111111',
-                                color: settings.announcement_text_color || '#f5f5f5',
+                                backgroundColor: settings.announcement_background || '#561E26',
+                                color: settings.announcement_text_color || '#F9F7F0',
                             }}
                         >
                             <span className="text-xs uppercase tracking-[0.3em] opacity-70">Announcement Preview</span>
@@ -228,12 +295,16 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                                             >
                                                 <div className="text-xs uppercase tracking-[0.25em] text-gray-400">Slide {index + 1}</div>
                                                 <div className="mt-1 text-sm font-semibold text-gray-900">{slide.title}</div>
-                                                <div className="mt-1 text-xs text-gray-500">{slide.ctaLabel} {'->'} {slide.ctaHref}</div>
+                                                <div className="mt-1 text-xs text-gray-500">
+                                                    {slide.ctaLabel || 'No primary CTA'} {'->'} {slide.ctaHref || '-'}
+                                                    {slide.secondaryCtaLabel ? ` · ${slide.secondaryCtaLabel}` : ''}
+                                                </div>
                                             </button>
                                         </div>
                                         {settings.slides.length > 1 ? (
                                             <button
                                                 type="button"
+                                                aria-label={`Remove slide ${index + 1}`}
                                                 onClick={() => {
                                                     const nextSlides = settings.slides.filter((_, slideIndex) => slideIndex !== index)
                                                     setSettings((current) => ({ ...current, slides: nextSlides }))
@@ -253,54 +324,104 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                                     <div className="grid gap-4 md:grid-cols-2">
                                         <Input
                                             label="Badge Text"
+                                            name={`slide-${selectedSlideIndex}-badge`}
                                             value={selectedSlide.badgeText}
                                             onChange={(event) => updateSlide(selectedSlideIndex, { badgeText: event.target.value })}
-                                        />
-                                        <Input
-                                            label="CTA Label"
-                                            value={selectedSlide.ctaLabel}
-                                            onChange={(event) => updateSlide(selectedSlideIndex, { ctaLabel: event.target.value })}
+                                            helperText="Leave blank to hide badge."
                                         />
                                         <Input
                                             label="Title"
+                                            name={`slide-${selectedSlideIndex}-title`}
                                             value={selectedSlide.title}
                                             onChange={(event) => updateSlide(selectedSlideIndex, { title: event.target.value })}
                                         />
                                         <Input
                                             label="Highlight Text"
+                                            name={`slide-${selectedSlideIndex}-highlight`}
                                             value={selectedSlide.highlightText}
                                             onChange={(event) => updateSlide(selectedSlideIndex, { highlightText: event.target.value })}
+                                            helperText="Optional second headline line. Leave blank to hide."
                                         />
                                     </div>
                                     <Textarea
                                         label="Description"
+                                        name={`slide-${selectedSlideIndex}-description`}
                                         value={selectedSlide.description}
                                         onChange={(event) => updateSlide(selectedSlideIndex, { description: event.target.value })}
+                                        helperText="Leave blank to hide description copy."
                                     />
                                     <div className="grid gap-4 md:grid-cols-2">
                                         <Input
-                                            label="CTA Link"
+                                            label="Primary CTA Label"
+                                            name={`slide-${selectedSlideIndex}-cta-label`}
+                                            value={selectedSlide.ctaLabel}
+                                            onChange={(event) => updateSlide(selectedSlideIndex, { ctaLabel: event.target.value })}
+                                            helperText="Leave blank to hide primary CTA."
+                                        />
+                                        <Input
+                                            label="Primary CTA Link"
+                                            name={`slide-${selectedSlideIndex}-cta-href`}
                                             value={selectedSlide.ctaHref}
                                             onChange={(event) => updateSlide(selectedSlideIndex, { ctaHref: event.target.value })}
+                                            autoCorrect="off"
+                                            autoCapitalize="none"
+                                            spellCheck={false}
+                                        />
+                                        <Input
+                                            label="Secondary CTA Label"
+                                            name={`slide-${selectedSlideIndex}-secondary-cta-label`}
+                                            value={selectedSlide.secondaryCtaLabel}
+                                            onChange={(event) => updateSlide(selectedSlideIndex, { secondaryCtaLabel: event.target.value })}
+                                            helperText="Leave blank to hide secondary button."
+                                        />
+                                        <Input
+                                            label="Secondary CTA Link"
+                                            name={`slide-${selectedSlideIndex}-secondary-cta-href`}
+                                            value={selectedSlide.secondaryCtaHref}
+                                            onChange={(event) => updateSlide(selectedSlideIndex, { secondaryCtaHref: event.target.value })}
+                                            placeholder="/category"
+                                            autoCorrect="off"
+                                            autoCapitalize="none"
+                                            spellCheck={false}
                                         />
                                     </div>
                                     <div className="space-y-5">
-                                        <div>
-                                            <label className="mb-1.5 block text-sm font-medium text-gray-700">Desktop Banner Image</label>
+                                        <div className="space-y-3">
+                                            <label className="block text-sm font-medium text-gray-700">Desktop Banner Image</label>
                                             <ImageUpload
                                                 value={selectedSlide.imageUrl ? [selectedSlide.imageUrl] : []}
                                                 onChange={(url) => updateSlide(selectedSlideIndex, { imageUrl: url })}
                                                 onRemove={() => updateSlide(selectedSlideIndex, { imageUrl: '' })}
                                             />
+                                            <Input
+                                                label="Desktop Image URL"
+                                                name={`slide-${selectedSlideIndex}-image-url`}
+                                                value={selectedSlide.imageUrl}
+                                                onChange={(event) => updateSlide(selectedSlideIndex, { imageUrl: event.target.value })}
+                                                placeholder="https://res.cloudinary.com/..."
+                                                autoCorrect="off"
+                                                autoCapitalize="none"
+                                                spellCheck={false}
+                                            />
                                         </div>
-                                        <div>
-                                            <label className="mb-1.5 block text-sm font-medium text-gray-700">Mobile Banner Image</label>
+                                        <div className="space-y-3">
+                                            <label className="block text-sm font-medium text-gray-700">Mobile Banner Image</label>
                                             <ImageUpload
                                                 value={selectedSlide.mobileImageUrl ? [selectedSlide.mobileImageUrl] : []}
                                                 onChange={(url) => updateSlide(selectedSlideIndex, { mobileImageUrl: url })}
                                                 onRemove={() => updateSlide(selectedSlideIndex, { mobileImageUrl: '' })}
                                             />
-                                            <p className="mt-1.5 text-xs text-gray-500">Used on mobile homepage views below the `md` breakpoint.</p>
+                                            <Input
+                                                label="Mobile Image URL"
+                                                name={`slide-${selectedSlideIndex}-mobile-image-url`}
+                                                value={selectedSlide.mobileImageUrl}
+                                                onChange={(event) => updateSlide(selectedSlideIndex, { mobileImageUrl: event.target.value })}
+                                                placeholder="https://res.cloudinary.com/..."
+                                                helperText="Used below the `md` breakpoint. Defaults to desktop image when empty."
+                                                autoCorrect="off"
+                                                autoCapitalize="none"
+                                                spellCheck={false}
+                                            />
                                         </div>
                                     </div>
                                 </div>
@@ -316,26 +437,77 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                             <div className="grid gap-4 md:grid-cols-2">
                                 <Input
                                     label="Kicker"
+                                    name="promise_kicker_text"
                                     value={settings.promise_kicker_text}
                                     onChange={(event) => setSettings((current) => ({ ...current, promise_kicker_text: event.target.value }))}
+                                    helperText="Leave blank to hide kicker."
                                 />
                                 <Input
                                     label="Title"
+                                    name="promise_title"
                                     value={settings.promise_title}
                                     onChange={(event) => setSettings((current) => ({ ...current, promise_title: event.target.value }))}
                                 />
                             </div>
                             <Textarea
                                 label="Description"
+                                name="promise_description"
                                 value={settings.promise_description}
                                 onChange={(event) => setSettings((current) => ({ ...current, promise_description: event.target.value }))}
+                                helperText="Leave blank to hide body copy."
                             />
-                            <div>
-                                <label className="mb-1.5 block text-sm font-medium text-gray-700">Promise Banner Image</label>
+                            <div className="grid gap-4 md:grid-cols-2">
+                                <Input
+                                    label="Primary CTA Label"
+                                    name="promise_cta_label"
+                                    value={settings.promise_cta_label}
+                                    onChange={(event) => setSettings((current) => ({ ...current, promise_cta_label: event.target.value }))}
+                                    helperText="Leave blank to hide primary CTA."
+                                />
+                                <Input
+                                    label="Primary CTA Link"
+                                    name="promise_cta_href"
+                                    value={settings.promise_cta_href}
+                                    onChange={(event) => setSettings((current) => ({ ...current, promise_cta_href: event.target.value }))}
+                                    placeholder="/products?sort=new"
+                                    autoCorrect="off"
+                                    autoCapitalize="none"
+                                    spellCheck={false}
+                                />
+                                <Input
+                                    label="Secondary CTA Label"
+                                    name="promise_secondary_cta_label"
+                                    value={settings.promise_secondary_cta_label}
+                                    onChange={(event) => setSettings((current) => ({ ...current, promise_secondary_cta_label: event.target.value }))}
+                                    helperText="Leave blank to hide secondary CTA."
+                                />
+                                <Input
+                                    label="Secondary CTA Link"
+                                    name="promise_secondary_cta_href"
+                                    value={settings.promise_secondary_cta_href}
+                                    onChange={(event) => setSettings((current) => ({ ...current, promise_secondary_cta_href: event.target.value }))}
+                                    placeholder="/about"
+                                    autoCorrect="off"
+                                    autoCapitalize="none"
+                                    spellCheck={false}
+                                />
+                            </div>
+                            <div className="space-y-3">
+                                <label className="block text-sm font-medium text-gray-700">Promise Banner Image</label>
                                 <ImageUpload
                                     value={settings.promise_image_url ? [settings.promise_image_url] : []}
                                     onChange={(url) => setSettings((current) => ({ ...current, promise_image_url: url }))}
                                     onRemove={() => setSettings((current) => ({ ...current, promise_image_url: '' }))}
+                                />
+                                <Input
+                                    label="Promise Image URL"
+                                    name="promise_image_url"
+                                    value={settings.promise_image_url}
+                                    onChange={(event) => setSettings((current) => ({ ...current, promise_image_url: event.target.value }))}
+                                    placeholder="https://res.cloudinary.com/..."
+                                    autoCorrect="off"
+                                    autoCapitalize="none"
+                                    spellCheck={false}
                                 />
                             </div>
                         </div>
@@ -345,10 +517,11 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                 <div className="space-y-6">
                     <div className="rounded-xl border border-gray-200 bg-white shadow-sm">
                         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-                            <h2 className="text-lg font-semibold text-gray-900">Carousel Preview</h2>
+                            <h2 className="text-lg font-semibold text-gray-900">Carousel Preview (Regal Split)</h2>
                             <div className="flex items-center gap-2">
                                 <button
                                     type="button"
+                                    aria-label="Previous slide preview"
                                     onClick={() => setSelectedSlideIndex((current) => Math.max(0, current - 1))}
                                     className="rounded-lg border border-gray-200 p-2 text-gray-600 hover:bg-gray-50"
                                 >
@@ -356,6 +529,7 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                                 </button>
                                 <button
                                     type="button"
+                                    aria-label="Next slide preview"
                                     onClick={() => setSelectedSlideIndex((current) => Math.min(settings.slides.length - 1, current + 1))}
                                     className="rounded-lg border border-gray-200 p-2 text-gray-600 hover:bg-gray-50"
                                 >
@@ -365,32 +539,62 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                         </div>
                         {selectedSlide ? (
                             <div className="p-5">
-                                <div className="relative min-h-[420px] overflow-hidden rounded-2xl bg-gray-950 text-white">
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img
-                                        src={selectedSlide.imageUrl}
-                                        alt="Slide preview"
-                                        className="absolute inset-0 hidden h-full w-full object-cover md:block"
-                                    />
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img
-                                        src={selectedSlide.mobileImageUrl || selectedSlide.imageUrl}
-                                        alt="Mobile slide preview"
-                                        className="absolute inset-0 h-full w-full object-cover md:hidden"
-                                    />
-                                    <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-transparent" />
-                                    <div className="absolute inset-x-0 bottom-0 space-y-4 p-6">
-                                        <span className="inline-flex border border-amber-300/40 px-3 py-1 text-xs uppercase tracking-[0.3em] text-amber-300">
-                                            {selectedSlide.badgeText}
-                                        </span>
-                                        <div className="text-4xl font-semibold leading-tight text-white">
-                                            {selectedSlide.title}
-                                            <br />
-                                            <span className="text-amber-300">{selectedSlide.highlightText}</span>
+                                <div className="overflow-hidden rounded-2xl border border-[#B99A64]/45 bg-gradient-to-r from-[#F9F7F0] via-[#F2E9E1] to-[#E8D7CC] p-6">
+                                    <div className="grid items-center gap-6 md:grid-cols-2">
+                                        <div className="space-y-3 text-left">
+                                            {selectedSlide.badgeText ? (
+                                                <div className="flex items-center gap-2">
+                                                    <span className="inline-block h-[1px] w-6 bg-[#B99A64]" />
+                                                    <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#863D46]">
+                                                        {selectedSlide.badgeText}
+                                                    </span>
+                                                </div>
+                                            ) : null}
+                                            <div className="font-serif text-2xl leading-tight text-[#271D1E]">
+                                                {selectedSlide.title}
+                                                {selectedSlide.highlightText ? (
+                                                    <>
+                                                        <br />
+                                                        <span className="text-[#561E26]">{selectedSlide.highlightText}</span>
+                                                    </>
+                                                ) : null}
+                                            </div>
+                                            {selectedSlide.description ? (
+                                                <p className="text-xs leading-relaxed text-[#5D4A4B]">
+                                                    {selectedSlide.description}
+                                                </p>
+                                            ) : null}
+                                            <div className="flex flex-wrap gap-2 pt-1">
+                                                {selectedSlide.ctaLabel && selectedSlide.ctaHref ? (
+                                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#863D46] px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#F9F7F0]">
+                                                        {selectedSlide.ctaLabel}
+                                                        <ArrowRight className="h-3 w-3" />
+                                                    </span>
+                                                ) : null}
+                                                {selectedSlide.secondaryCtaLabel && selectedSlide.secondaryCtaHref ? (
+                                                    <span className="inline-flex items-center rounded-full border border-[#B99A64] bg-[#F9F7F0]/90 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#271D1E]">
+                                                        {selectedSlide.secondaryCtaLabel}
+                                                    </span>
+                                                ) : null}
+                                            </div>
                                         </div>
-                                        <p className="max-w-md text-sm leading-6 text-gray-200">{selectedSlide.description}</p>
-                                        <div className="inline-flex rounded-full bg-amber-300 px-4 py-2 text-sm font-semibold text-gray-950">
-                                            {selectedSlide.ctaLabel}
+                                        <div className="relative aspect-square overflow-hidden rounded-2xl border border-[#B99A64]/45 bg-[#E8D7CC]">
+                                            {selectedSlide.imageUrl ? (
+                                                // eslint-disable-next-line @next/next/no-img-element
+                                                <img
+                                                    src={selectedSlide.imageUrl}
+                                                    alt="Slide preview"
+                                                    className="hidden h-full w-full object-cover md:block"
+                                                />
+                                            ) : null}
+                                            {selectedSlide.mobileImageUrl || selectedSlide.imageUrl ? (
+                                                // eslint-disable-next-line @next/next/no-img-element
+                                                <img
+                                                    src={selectedSlide.mobileImageUrl || selectedSlide.imageUrl}
+                                                    alt="Mobile slide preview"
+                                                    className="h-full w-full object-cover md:hidden"
+                                                />
+                                            ) : null}
                                         </div>
                                     </div>
                                 </div>
@@ -399,8 +603,9 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                                         <button
                                             key={slide.id}
                                             type="button"
+                                            aria-label={`Select slide ${index + 1}`}
                                             onClick={() => setSelectedSlideIndex(index)}
-                                            className={`h-2.5 rounded-full transition-all ${index === selectedSlideIndex ? 'w-8 bg-gray-900' : 'w-2.5 bg-gray-300'}`}
+                                            className={`h-2 rounded-full transition-all ${index === selectedSlideIndex ? 'w-7 bg-[#863D46]' : 'w-2 bg-[#B99A64]/60'}`}
                                         />
                                     ))}
                                 </div>
@@ -412,19 +617,42 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                         <div className="border-b border-gray-200 px-5 py-4">
                             <h2 className="text-lg font-semibold text-gray-900">Promise Preview</h2>
                         </div>
-                        <div className="grid gap-0 md:grid-cols-2">
-                            <div className="relative min-h-[260px]">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                    src={settings.promise_image_url}
-                                    alt="Promise preview"
-                                    className="absolute inset-0 h-full w-full object-cover"
-                                />
-                            </div>
-                            <div className="flex flex-col justify-center gap-4 p-6">
-                                <span className="text-xs uppercase tracking-[0.3em] text-emerald-600">{settings.promise_kicker_text}</span>
-                                <h3 className="text-3xl font-semibold leading-tight text-gray-900">{settings.promise_title}</h3>
-                                <p className="text-sm leading-6 text-gray-600">{settings.promise_description}</p>
+                        <div className="p-5">
+                            <div className="grid overflow-hidden rounded-2xl border border-[#B99A64]/45 bg-[#E8D7CC]/80 md:grid-cols-2">
+                                <div className="relative aspect-square md:aspect-auto md:min-h-[240px]">
+                                    {settings.promise_image_url ? (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img
+                                            src={settings.promise_image_url}
+                                            alt="Promise preview"
+                                            className="absolute inset-0 h-full w-full object-cover"
+                                        />
+                                    ) : null}
+                                </div>
+                                <div className="flex flex-col justify-center gap-3 p-6">
+                                    {settings.promise_kicker_text ? (
+                                        <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#863D46]">
+                                            {settings.promise_kicker_text}
+                                        </span>
+                                    ) : null}
+                                    <h3 className="font-serif text-2xl leading-tight text-[#271D1E]">{settings.promise_title}</h3>
+                                    {settings.promise_description ? (
+                                        <p className="text-xs leading-relaxed text-[#5D4A4B]">{settings.promise_description}</p>
+                                    ) : null}
+                                    <div className="flex flex-wrap gap-2 pt-1">
+                                        {settings.promise_cta_label && settings.promise_cta_href ? (
+                                            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#863D46] px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#F9F7F0]">
+                                                {settings.promise_cta_label}
+                                                <ArrowRight className="h-3 w-3" />
+                                            </span>
+                                        ) : null}
+                                        {settings.promise_secondary_cta_label && settings.promise_secondary_cta_href ? (
+                                            <span className="inline-flex items-center rounded-full border border-[#B99A64] bg-[#F9F7F0]/85 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#271D1E]">
+                                                {settings.promise_secondary_cta_label}
+                                            </span>
+                                        ) : null}
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -433,8 +661,7 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
 
             <div className="flex justify-end">
                 <button
-                    type="button"
-                    onClick={handleSave}
+                    type="submit"
                     disabled={saving}
                     className="inline-flex items-center rounded-lg bg-gray-900 px-5 py-3 text-sm font-medium text-white hover:bg-black disabled:opacity-50"
                 >
@@ -442,6 +669,6 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                     {saving ? 'Saving...' : 'Save Banner Settings'}
                 </button>
             </div>
-        </div>
+        </form>
     )
 }
