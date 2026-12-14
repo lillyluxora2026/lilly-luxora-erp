@@ -48,3 +48,12 @@ end
 from public.orders o
 where p.order_id = o.id
   and coalesce(p.status, 'pending') <> 'cancelled';
+
+alter table public.inventory_movements enable row level security;
+
+drop policy if exists "Enable read access for all users" on public.inventory_movements;
+create policy "Enable read access for all users" on public.inventory_movements for select using (true);
+
+drop policy if exists "Enable all access for authenticated users" on public.inventory_movements;
+create policy "Enable all access for authenticated users" on public.inventory_movements for all to authenticated using (true) with check (true);
+
