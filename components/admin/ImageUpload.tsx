@@ -1,9 +1,12 @@
 'use client';
 
-import { CldUploadWidget } from 'next-cloudinary';
+import { CldUploadWidget, type CloudinaryUploadWidgetResults } from 'next-cloudinary';
 import { GripVertical, ImagePlus, Star, X } from 'lucide-react';
 import Image from 'next/image';
 import { useRef, useState } from 'react';
+
+const CLOUDINARY_UPLOAD_PRESET =
+    process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET?.trim() || 'cluster-erp-preset';
 
 interface ImageUploadProps {
     value: string | string[];
@@ -19,8 +22,10 @@ const ImageUpload: React.FC<ImageUploadProps> = ({ value, onChange, onRemove, on
     const dragIndex = useRef<number | null>(null);
     const [dragOver, setDragOver] = useState<number | null>(null);
 
-    const onUpload = (result: any) => {
-        onChange(result.info.secure_url);
+    const onUpload = (result: CloudinaryUploadWidgetResults) => {
+        if (result.info && typeof result.info !== 'string' && result.info.secure_url) {
+            onChange(result.info.secure_url);
+        }
     };
 
     // --- Drag handlers ---
@@ -172,7 +177,7 @@ const ImageUpload: React.FC<ImageUploadProps> = ({ value, onChange, onRemove, on
 
             {/* Upload button */}
             <CldUploadWidget
-                uploadPreset="cluster-erp-preset"
+                uploadPreset={CLOUDINARY_UPLOAD_PRESET}
                 onSuccess={onUpload}
                 options={{ multiple: true }}
             >
