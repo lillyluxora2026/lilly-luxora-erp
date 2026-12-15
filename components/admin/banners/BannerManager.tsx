@@ -1,10 +1,17 @@
 'use client'
 
 import { useId, useMemo, useState } from 'react'
-import { ArrowRight, BellRing, ChevronLeft, ChevronRight, ImagePlus, Plus, Save, Trash2 } from 'lucide-react'
+import Link from 'next/link'
+import { ArrowRight, BellRing, ChevronLeft, ChevronRight, ImagePlus, LayoutGrid, Plus, Save, Trash2 } from 'lucide-react'
 import Input from '@/components/ui/Input'
 import ImageUpload from '@/components/admin/ImageUpload'
-import { type BannerSettings, type HomepageSlide, updateBannerSettings } from '@/lib/actions/banner-actions'
+import {
+    type BannerSettings,
+    type CategoryShowcaseCard,
+    type CategoryShowcaseMode,
+    type HomepageSlide,
+    updateBannerSettings,
+} from '@/lib/actions/banner-actions'
 
 type BannerManagerProps = {
     initialSettings: BannerSettings
@@ -62,13 +69,125 @@ function createEmptySlide(nextIndex: number): HomepageSlide {
     }
 }
 
+const SHOWCASE_MODE_OPTIONS: ReadonlyArray<{
+    value: CategoryShowcaseMode
+    label: string
+    description: string
+}> = [
+    {
+        value: 'categories_with_promo',
+        label: 'Top 3 Live Categories + 4th Promo Card',
+        description: 'Shows your first 3 top-level categories by sort order plus a custom 4th spotlight card.',
+    },
+    {
+        value: 'categories_only',
+        label: 'Top 4 Live Categories Only',
+        description: 'Automatically pulls the first 4 top-level categories from Categories.',
+    },
+    {
+        value: 'custom_cards',
+        label: '4 Custom Showcase Cards',
+        description: 'Manually configure all 4 card titles, links, descriptions, and images here.',
+    },
+]
+
+type ShowcaseCardEditorProps = {
+    title: string
+    namePrefix: string
+    card: CategoryShowcaseCard
+    onChange: (patch: Partial<CategoryShowcaseCard>) => void
+    helperText?: string
+}
+
+function ShowcaseCardEditor({ title, namePrefix, card, onChange, helperText }: ShowcaseCardEditorProps) {
+    return (
+        <div className="space-y-4 rounded-xl border border-gray-200 bg-gray-50/60 p-4">
+            <div>
+                <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
+                {helperText ? <p className="mt-0.5 text-xs text-gray-500">{helperText}</p> : null}
+            </div>
+            <div className="grid gap-4 md:grid-cols-2">
+                <Input
+                    label="Card Title"
+                    name={`${namePrefix}-name`}
+                    value={card.name}
+                    onChange={(event) => onChange({ name: event.target.value })}
+                    placeholder="Under ₹1,799"
+                />
+                <Input
+                    label="Link URL"
+                    name={`${namePrefix}-href`}
+                    value={card.href}
+                    onChange={(event) => onChange({ href: event.target.value })}
+                    placeholder="/products?maxPrice=1799"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                />
+            </div>
+            <Textarea
+                label="Collections Page Description"
+                name={`${namePrefix}-description`}
+                value={card.description}
+                onChange={(event) => onChange({ description: event.target.value })}
+                rows={2}
+                helperText="Shown on the /category collections page below the card title."
+            />
+            <div className="space-y-3">
+                <span className="block text-sm font-medium text-gray-700">Card Image</span>
+                <ImageUpload
+                    value={card.image ? [card.image] : []}
+                    onChange={(url) => onChange({ image: url })}
+                    onRemove={() => onChange({ image: '' })}
+                />
+                <Input
+                    label="Image URL"
+                    name={`${namePrefix}-image`}
+                    value={card.image}
+                    onChange={(event) => onChange({ image: event.target.value })}
+                    placeholder="https://res.cloudinary.com/..."
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                />
+            </div>
+        </div>
+    )
+}
+
 export default function BannerManager({ initialSettings }: BannerManagerProps) {
+    const modeGroupId = useId()
     const [settings, setSettings] = useState(initialSettings)
     const [selectedSlideIndex, setSelectedSlideIndex] = useState(0)
+    const [selectedCustomCardIndex, setSelectedCustomCardIndex] = useState(0)
     const [saving, setSaving] = useState(false)
     const [feedback, setFeedback] = useState<{ tone: 'success' | 'warning' | 'error'; text: string } | null>(null)
 
     const selectedSlide = settings.slides[selectedSlideIndex] || settings.slides[0]
+    const activeShowcase = settings.category_showcase
+    const selectedCustomCard = activeShowcase.customCards[selectedCustomCardIndex] || activeShowcase.customCards[0]
+
+    const updatePromoCard = (patch: Partial<CategoryShowcaseCard>) => {
+        setSettings((current) => ({
+            ...current,
+            category_showcase: {
+                ...current.category_showcase,
+                promoCard: { ...current.category_showcase.promoCard, ...patch },
+            },
+        }))
+    }
+
+    const updateCustomCard = (index: number, patch: Partial<CategoryShowcaseCard>) => {
+        setSettings((current) => ({
+            ...current,
+            category_showcase: {
+                ...current.category_showcase,
+                customCards: current.category_showcase.customCards.map((card, cardIndex) =>
+                    cardIndex === index ? { ...card, ...patch } : card
+                ),
+            },
+        }))
+    }
 
     const activeAnnouncementPreview = useMemo(() => ({
         text: settings.announcement_text || 'Use the announcement bar to highlight shipping, offers, or launch messages.',
@@ -104,6 +223,7 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
         formData.append('promise_cta_href', settings.promise_cta_href)
         formData.append('promise_secondary_cta_label', settings.promise_secondary_cta_label)
         formData.append('promise_secondary_cta_href', settings.promise_secondary_cta_href)
+        formData.append('category_showcase', JSON.stringify(settings.category_showcase))
 
         const result = await updateBannerSettings(formData)
         setSaving(false)
@@ -137,7 +257,7 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                     <div>
                         <h1 className="text-2xl font-bold text-gray-900">Banner Management</h1>
                         <p className="text-sm text-gray-500">
-                            Manage the announcement bar, homepage carousel slides, CTAs, and brand promise section.
+                            Manage the announcement bar, homepage carousel slides, CTAs, category showcase, and brand promise section.
                         </p>
                     </div>
                 </div>
@@ -653,6 +773,233 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                                         ) : null}
                                     </div>
                                 </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div className="rounded-xl border border-gray-200 bg-white shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-5 py-4">
+                    <div className="flex items-center gap-3">
+                        <LayoutGrid className="h-5 w-5 text-gray-700" />
+                        <div>
+                            <h2 className="text-lg font-semibold text-gray-900">Shop by Category Showcase</h2>
+                            <p className="text-sm text-gray-500">
+                                Controls the 4-card collection strip on the homepage and top featured cards on the collections page.
+                            </p>
+                        </div>
+                    </div>
+                    <Link
+                        href="/admin/categories"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                    >
+                        Manage Categories
+                        <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                </div>
+                <div className="grid gap-6 p-5 xl:grid-cols-[1.05fr,0.95fr]">
+                    <div className="space-y-5">
+                        <Input
+                            label="Homepage Section Title"
+                            name="category_showcase_section_title"
+                            value={activeShowcase.sectionTitle}
+                            onChange={(event) =>
+                                setSettings((current) => ({
+                                    ...current,
+                                    category_showcase: {
+                                        ...current.category_showcase,
+                                        sectionTitle: event.target.value,
+                                    },
+                                }))
+                            }
+                            placeholder="Shop by Category"
+                            helperText="Shown above the 4-card strip on the homepage."
+                        />
+
+                        <fieldset className="space-y-2.5">
+                            <legend className="text-sm font-medium text-gray-700">Showcase Card Source</legend>
+                            <div className="space-y-2">
+                                {SHOWCASE_MODE_OPTIONS.map((option) => {
+                                    const radioId = `${modeGroupId}-${option.value}`
+                                    const isSelected = activeShowcase.mode === option.value
+                                    return (
+                                        <div
+                                            key={option.value}
+                                            className={`flex items-start gap-3 rounded-lg border px-4 py-3 transition-colors ${
+                                                isSelected ? 'border-gray-900 bg-gray-50' : 'border-gray-200 bg-white'
+                                            }`}
+                                        >
+                                            <input
+                                                id={radioId}
+                                                type="radio"
+                                                name="category_showcase_mode"
+                                                value={option.value}
+                                                checked={isSelected}
+                                                onChange={() =>
+                                                    setSettings((current) => ({
+                                                        ...current,
+                                                        category_showcase: {
+                                                            ...current.category_showcase,
+                                                            mode: option.value,
+                                                        },
+                                                    }))
+                                                }
+                                                className="mt-1 h-4 w-4 border-gray-300 text-gray-900 focus:ring-gray-900"
+                                            />
+                                            <label htmlFor={radioId} className="cursor-pointer">
+                                                <span className="block text-sm font-medium text-gray-900">{option.label}</span>
+                                                <span className="mt-0.5 block text-xs text-gray-500">{option.description}</span>
+                                            </label>
+                                        </div>
+                                    )
+                                })}
+                            </div>
+                        </fieldset>
+
+                        {activeShowcase.mode === 'categories_with_promo' ? (
+                            <ShowcaseCardEditor
+                                title="4th Featured Promo Card"
+                                namePrefix="showcase-promo"
+                                card={activeShowcase.promoCard}
+                                onChange={updatePromoCard}
+                                helperText="Shown alongside the first 3 live top-level categories. Leave Card Title blank to show 4 live categories instead."
+                            />
+                        ) : null}
+
+                        {activeShowcase.mode === 'categories_only' ? (
+                            <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600">
+                                <p>
+                                    All 4 cards are pulled dynamically from your top-level categories ordered by <strong>Sort Order</strong> in{' '}
+                                    <Link href="/admin/categories" className="font-medium text-gray-900 underline underline-offset-4">
+                                        Categories
+                                    </Link>
+                                    .
+                                </p>
+                            </div>
+                        ) : null}
+
+                        {activeShowcase.mode === 'custom_cards' ? (
+                            <div className="space-y-4">
+                                <div className="flex flex-wrap gap-2">
+                                    {activeShowcase.customCards.map((card, index) => (
+                                        <button
+                                            key={`custom-slot-${index}`}
+                                            type="button"
+                                            onClick={() => setSelectedCustomCardIndex(index)}
+                                            className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
+                                                selectedCustomCardIndex === index
+                                                    ? 'border-gray-900 bg-gray-900 text-white'
+                                                    : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                                            }`}
+                                        >
+                                            Card {index + 1}{card.name ? `: ${card.name}` : ''}
+                                        </button>
+                                    ))}
+                                </div>
+                                {selectedCustomCard ? (
+                                    <ShowcaseCardEditor
+                                        title={`Custom Card ${selectedCustomCardIndex + 1}`}
+                                        namePrefix={`showcase-custom-${selectedCustomCardIndex}`}
+                                        card={selectedCustomCard}
+                                        onChange={(patch) => updateCustomCard(selectedCustomCardIndex, patch)}
+                                    />
+                                ) : null}
+                            </div>
+                        ) : null}
+                    </div>
+
+                    <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold uppercase tracking-[0.2em] text-gray-500">
+                                Storefront 4-Card Preview
+                            </span>
+                            <span className="text-xs text-gray-500">{activeShowcase.sectionTitle || 'Shop by Category'}</span>
+                        </div>
+                        <div className="rounded-2xl border border-[#B99A64]/45 bg-[#F9F7F0] p-4">
+                            <div className="mb-3 flex items-center justify-center gap-3 text-center">
+                                <span className="h-px w-6 bg-[#B99A64]/60" />
+                                <span className="font-serif text-base text-[#271D1E]">
+                                    {activeShowcase.sectionTitle || 'Shop by Category'}
+                                </span>
+                                <span className="h-px w-6 bg-[#B99A64]/60" />
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                                {activeShowcase.mode === 'custom_cards'
+                                    ? activeShowcase.customCards.map((card, index) => (
+                                        <button
+                                            key={`preview-custom-${index}`}
+                                            type="button"
+                                            onClick={() => setSelectedCustomCardIndex(index)}
+                                            className={`flex flex-col overflow-hidden rounded-xl border bg-white p-2 text-left transition-all ${
+                                                selectedCustomCardIndex === index
+                                                    ? 'border-[#863D46] ring-2 ring-[#863D46]/25'
+                                                    : 'border-[#B99A64]/40 hover:border-[#863D46]/60'
+                                            }`}
+                                        >
+                                            <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-[#E8D7CC]">
+                                                {card.image ? (
+                                                    // eslint-disable-next-line @next/next/no-img-element
+                                                    <img src={card.image} alt={card.name || `Card ${index + 1}`} className="h-full w-full object-cover" />
+                                                ) : null}
+                                            </div>
+                                            <span className="mt-2 truncate font-serif text-xs text-[#271D1E]">
+                                                {card.name || `Card ${index + 1}`}
+                                            </span>
+                                            <span className="truncate text-[10px] text-[#863D46]">
+                                                {card.href || '/category'}
+                                            </span>
+                                        </button>
+                                    ))
+                                    : Array.from({ length: 4 }, (_, index) => {
+                                        const isPromoSlot =
+                                            activeShowcase.mode === 'categories_with_promo' &&
+                                            index === 3 &&
+                                            Boolean(activeShowcase.promoCard.name && activeShowcase.promoCard.href)
+
+                                        if (isPromoSlot) {
+                                            return (
+                                                <div
+                                                    key="preview-promo"
+                                                    className="flex flex-col overflow-hidden rounded-xl border border-[#863D46]/45 bg-white p-2"
+                                                >
+                                                    <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-[#E8D7CC]">
+                                                        {activeShowcase.promoCard.image ? (
+                                                            // eslint-disable-next-line @next/next/no-img-element
+                                                            <img
+                                                                src={activeShowcase.promoCard.image}
+                                                                alt={activeShowcase.promoCard.name}
+                                                                className="h-full w-full object-cover"
+                                                            />
+                                                        ) : null}
+                                                    </div>
+                                                    <span className="mt-2 truncate font-serif text-xs text-[#271D1E]">
+                                                        {activeShowcase.promoCard.name}
+                                                    </span>
+                                                    <span className="truncate text-[10px] text-[#863D46]">
+                                                        {activeShowcase.promoCard.href}
+                                                    </span>
+                                                </div>
+                                            )
+                                        }
+
+                                        return (
+                                            <div
+                                                key={`preview-live-cat-${index}`}
+                                                className="flex flex-col justify-between overflow-hidden rounded-xl border border-dashed border-[#B99A64]/60 bg-white/75 p-2"
+                                            >
+                                                <div className="flex aspect-[4/3] w-full items-center justify-center rounded-lg bg-[#E8D7CC]/60 px-2 text-center text-[11px] font-medium text-[#5D4A4B]">
+                                                    Live Category #{index + 1}
+                                                </div>
+                                                <span className="mt-2 truncate font-serif text-xs text-[#271D1E]">
+                                                    From Categories
+                                                </span>
+                                                <span className="truncate text-[10px] text-gray-500">
+                                                    Sorted by sort_order
+                                                </span>
+                                            </div>
+                                        )
+                                    })}
                             </div>
                         </div>
                     </div>

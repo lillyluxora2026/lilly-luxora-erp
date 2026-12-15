@@ -144,8 +144,8 @@ export default function VariantsSection({
                                                         </div>
                                             <input
                                                 type="number"
+                                                min="0"
                                                 step="0.01"
-                                                required
                                                 value={variant.price}
                                                 onChange={(e) => {
                                                     const next = e.target.value === '' ? 0 : parseFloat(e.target.value)
@@ -166,7 +166,7 @@ export default function VariantsSection({
                                                 <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
                                                     <input
                                                         type="number"
-                                                        required
+                                                        min="0"
                                                         value={variant.quantity}
                                                         onChange={(e) => {
                                                             const next = e.target.value === '' ? 0 : parseInt(e.target.value)

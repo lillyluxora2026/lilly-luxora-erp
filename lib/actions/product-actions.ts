@@ -17,6 +17,17 @@ const NullishUuidSchema = z.preprocess(
     z.string().uuid().nullable().optional()
 )
 
+const NullableOptionalNumberSchema = z.preprocess(
+    (value) => (value === '' || value === null || value === undefined ? null : value),
+    z.coerce.number().nonnegative().nullable().optional()
+)
+
+const NonNegativeIntSchema = (defaultValue: number) =>
+    z.preprocess(
+        (value) => (value === '' || value === null || value === undefined ? defaultValue : value),
+        z.coerce.number().int().nonnegative()
+    )
+
 const normalizeProductSlug = (value?: string | null) => {
     return (value || '')
         .trim()
@@ -26,19 +37,87 @@ const normalizeProductSlug = (value?: string | null) => {
 }
 
 const BaseProductSchema = z.object({
-    title: z.string().min(1, 'Title is required'),
+    title: z.preprocess(
+        (value) => (typeof value === 'string' ? value.trim() : ''),
+        z.string().min(1, 'Title is required')
+    ),
     slug: z.preprocess(
         (value) => normalizeProductSlug(typeof value === 'string' ? value : null),
         z.string().min(1, 'Slug is required')
     ),
-    price: z.coerce.number().nonnegative('Price must be ≥ 0'),
-    compare_at_price: z.coerce.number().nonnegative().nullable().optional(),
-    cost_price: z.coerce.number().nonnegative().nullable().optional(),
-    quantity: z.coerce.number().int().nonnegative().default(0),
-    reorder_point: z.coerce.number().int().nonnegative().default(10),
+    price: z.preprocess(
+        (value) => (value === '' || value === null || value === undefined ? 0 : value),
+        z.coerce.number().nonnegative('Price must be ≥ 0')
+    ),
+    compare_at_price: NullableOptionalNumberSchema,
+    cost_price: NullableOptionalNumberSchema,
+    quantity: NonNegativeIntSchema(0),
+    reorder_point: NonNegativeIntSchema(10),
     category_id: NullishUuidSchema,
     sku: NullishOptionalStringSchema,
 })
+
+const VALID_PRODUCT_STATUSES = new Set(['draft', 'active', 'archived'])
+const VALID_PRODUCT_GENDERS = new Set(['Men', 'Women', 'Kids', 'Unisex'])
+
+const normalizeOptionalText = (value: FormDataEntryValue | null) => {
+    if (typeof value !== 'string') return null
+    const trimmed = value.trim()
+    return trimmed.length > 0 ? trimmed : null
+}
+
+const normalizeProductStatus = (value: FormDataEntryValue | null) => {
+    const normalized = typeof value === 'string' ? value.trim().toLowerCase() : ''
+    return VALID_PRODUCT_STATUSES.has(normalized) ? normalized : 'draft'
+}
+
+const normalizeProductGender = (value: FormDataEntryValue | null) => {
+    if (typeof value !== 'string') return null
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    const matched = Array.from(VALID_PRODUCT_GENDERS).find(
+        (allowed) => allowed.toLowerCase() === trimmed.toLowerCase()
+    )
+    return matched ?? null
+}
+
+const parseCustomizationTemplate = (value: FormDataEntryValue | null) => {
+    if (typeof value !== 'string' || !value.trim()) return {}
+    try {
+        const parsed = JSON.parse(value)
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+    } catch {
+        return {}
+    }
+}
+
+const buildFallbackSku = () => {
+    const timePart = Date.now().toString(36).toUpperCase()
+    const randomPart = Math.random().toString(36).slice(2, 6).toUpperCase()
+    return `LL-${timePart}-${randomPart}`
+}
+
+const formatDbWriteError = (
+    error: { code?: string | null; message?: string | null; details?: string | null },
+    fallback: string
+) => {
+    const message = error.message || fallback
+    const fullText = `${message} ${error.details || ''}`
+
+    if (error.code === '23505') {
+        if (/products_slug_key|slug/i.test(fullText)) {
+            return 'A product with this URL slug already exists. Change the Slug in Basic Info and try again.'
+        }
+        if (/product_variants_sku_key|sku/i.test(fullText)) {
+            return 'That SKU already exists on another variant. Use a unique SKU or leave SKU blank to auto-generate one.'
+        }
+        if (/product_variants_barcode_key|barcode/i.test(fullText)) {
+            return 'That barcode is already assigned to another variant.'
+        }
+    }
+
+    return message
+}
 
 const normalizeSku = (value?: string | null) => {
     const trimmed = (value || '').trim()
@@ -201,14 +280,231 @@ const getErrorMessage = (error: unknown, fallback: string) => {
 }
 
 const getDefaultLocationId = async (supabase: Awaited<ReturnType<typeof createClient>>) => {
-    const { data: location, error } = await supabase.from('locations').select('id').limit(1).single()
+    const { data: location, error } = await supabase
+        .from('locations')
+        .select('id')
+        .limit(1)
+        .maybeSingle()
 
     if (error) {
         console.error('Error fetching default location:', error)
         return null
     }
 
-    return location?.id ?? null
+    if (location?.id) {
+        return location.id
+    }
+
+    const { data: createdLocation, error: createError } = await supabase
+        .from('locations')
+        .insert({ name: 'Main Warehouse', is_active: true })
+        .select('id')
+        .single()
+
+    if (createError) {
+        console.error('Error creating default location:', createError)
+        return null
+    }
+
+    return createdLocation?.id ?? null
+}
+
+async function saveVariantRecord(
+    supabase: Awaited<ReturnType<typeof createClient>>,
+    variantPayload: Record<string, unknown>,
+    explicitSku: string | undefined,
+    mode: 'insert' | 'upsert'
+): Promise<{ id: string }> {
+    const payload = explicitSku ? { ...variantPayload, sku: explicitSku } : { ...variantPayload }
+    const query =
+        mode === 'insert'
+            ? supabase.from('product_variants').insert(payload).select('id').single()
+            : supabase.from('product_variants').upsert(payload).select('id').single()
+
+    const { data, error } = await query
+    if (!error && data) {
+        return data
+    }
+
+    // If auto-generated SKU failed due to out-of-sync sequence (23505) or missing DB default (23502),
+    // retry once with a collision-safe client-generated SKU so blank-SKU creation still succeeds.
+    const canRetryWithGeneratedSku =
+        !explicitSku &&
+        error &&
+        (error.code === '23505' || error.code === '23502')
+
+    if (canRetryWithGeneratedSku) {
+        const retryPayload = { ...variantPayload, sku: buildFallbackSku() }
+        const retryQuery =
+            mode === 'insert'
+                ? supabase.from('product_variants').insert(retryPayload).select('id').single()
+                : supabase.from('product_variants').upsert(retryPayload).select('id').single()
+        const { data: retryData, error: retryError } = await retryQuery
+        if (!retryError && retryData) {
+            return retryData
+        }
+        if (retryError) {
+            throw new Error(formatDbWriteError(retryError, 'Unable to save product variant.'))
+        }
+    }
+
+    if (error) {
+        throw new Error(formatDbWriteError(error, 'Unable to save product variant.'))
+    }
+
+    throw new Error('Unable to save product variant.')
+}
+
+function parseProductSubmission(formData: FormData, isUpdate: boolean) {
+    const { options, variants } = parseProductPayload(formData)
+
+    if (options.length > 0 && variants.length === 0) {
+        return { error: 'At least one variant is required when product options are defined.' as const }
+    }
+
+    const parsed = BaseProductSchema.safeParse({
+        title: formData.get('title'),
+        slug: formData.get('slug'),
+        price: formData.get('price'),
+        compare_at_price: formData.get('compare_at_price'),
+        cost_price: formData.get('cost_price'),
+        quantity: formData.get('quantity'),
+        reorder_point: formData.get('reorder_point'),
+        category_id: formData.get('category_id') || null,
+        sku: formData.get('sku'),
+    })
+
+    if (!parsed.success) {
+        return { error: parsed.error.issues[0]?.message || 'Invalid product data' }
+    }
+
+    const rawTags = formData.get('tags')
+    const tags =
+        typeof rawTags === 'string' && rawTags.trim()
+            ? rawTags.split(',').map((t) => t.trim()).filter(Boolean)
+            : []
+
+    const rawFeatures = formData.get('features')
+    const features =
+        typeof rawFeatures === 'string' && rawFeatures.trim()
+            ? rawFeatures.split('\n').map((f) => f.trim()).filter(Boolean)
+            : []
+
+    const product: Record<string, unknown> = {
+        title: parsed.data.title,
+        slug: parsed.data.slug,
+        description: normalizeOptionalText(formData.get('description')),
+        category_id: parsed.data.category_id ?? null,
+        tags,
+        vendor: normalizeOptionalText(formData.get('vendor')),
+        status: normalizeProductStatus(formData.get('status')),
+        seo_title: normalizeOptionalText(formData.get('seo_title')),
+        seo_description: normalizeOptionalText(formData.get('seo_description')),
+        brand: normalizeOptionalText(formData.get('brand')) ?? (isUpdate ? null : 'Lily Luxora'),
+        hs_code: normalizeOptionalText(formData.get('hs_code')),
+        origin_country: normalizeOptionalText(formData.get('origin_country')) ?? (isUpdate ? null : 'India'),
+        material: normalizeOptionalText(formData.get('material')),
+        care_instructions: normalizeOptionalText(formData.get('care_instructions')),
+        is_featured: formData.get('is_featured') === 'on',
+        features,
+        gender: normalizeProductGender(formData.get('gender')),
+        collection: normalizeOptionalText(formData.get('collection')),
+        is_customizable: formData.get('is_customizable') === 'on',
+        customization_template: parseCustomizationTemplate(formData.get('customization_template')),
+        warranty_period: normalizeOptionalText(formData.get('warranty_period')),
+        shipping_class: normalizeOptionalText(formData.get('shipping_class')) || 'standard',
+        return_policy: normalizeOptionalText(formData.get('return_policy')),
+        is_free_delivery: formData.get('is_free_delivery') === 'on',
+        ...(isUpdate ? { updated_at: new Date().toISOString() } : {}),
+    }
+
+    return {
+        options,
+        variants,
+        parsed: parsed.data,
+        product,
+    }
+}
+
+async function saveProductRowWithOptionalColumnFallback(
+    supabase: Awaited<ReturnType<typeof createClient>>,
+    product: Record<string, unknown>,
+    existingId?: string
+): Promise<{ id: string } | { error: string }> {
+    const optionalColumns = ['is_free_delivery', 'hs_code'] as const
+    const stripped = new Set<string>()
+
+    for (let attempt = 0; attempt <= optionalColumns.length; attempt += 1) {
+        const payload: Record<string, unknown> = { ...product }
+        for (const col of stripped) {
+            delete payload[col]
+        }
+
+        const result = existingId
+            ? await supabase.from('products').update(payload).eq('id', existingId).select('id').single()
+            : await supabase.from('products').insert(payload).select('id').single()
+
+        if (!result.error && result.data) {
+            return { id: result.data.id }
+        }
+
+        const err = result.error
+        if (!err) {
+            return { error: 'Unable to save product.' }
+        }
+
+        const isMissingColumn = err.code === '42703' || err.code === 'PGRST204'
+        if (!isMissingColumn) {
+            return { error: formatDbWriteError(err, 'Unable to save product.') }
+        }
+
+        const matchingOptional = optionalColumns.find(
+            (col) => !stripped.has(col) && (err.message || '').includes(col)
+        ) || optionalColumns.find((col) => !stripped.has(col))
+
+        if (!matchingOptional) {
+            return { error: formatDbWriteError(err, 'Unable to save product.') }
+        }
+        stripped.add(matchingOptional)
+    }
+
+    return { error: 'Unable to save product.' }
+}
+
+async function syncProductMedia(
+    supabase: Awaited<ReturnType<typeof createClient>>,
+    productId: string,
+    imagesEntry: FormDataEntryValue | null,
+    replaceExisting: boolean
+) {
+    if (typeof imagesEntry !== 'string' || !imagesEntry.trim()) {
+        return
+    }
+
+    try {
+        const parsedImages = JSON.parse(imagesEntry)
+        const images = Array.isArray(parsedImages)
+            ? parsedImages.filter((url): url is string => typeof url === 'string' && url.trim().length > 0)
+            : []
+
+        if (replaceExisting) {
+            const { error: deleteError } = await supabase.from('product_media').delete().eq('product_id', productId)
+            if (deleteError) console.error('Error clearing existing media:', deleteError)
+        }
+
+        if (images.length > 0) {
+            const mediaInserts = images.map((url, index) => ({
+                product_id: productId,
+                media_url: url,
+                position: index + 1,
+                media_type: 'image',
+            }))
+            const { error: mediaError } = await supabase.from('product_media').insert(mediaInserts)
+            if (mediaError) console.error('Error adding media:', mediaError)
+        }
+    } catch (error) {
+        console.error('Error parsing images JSON:', error)
+    }
 }
 
 async function syncVariantInventory(
@@ -323,7 +619,7 @@ async function syncProductOptionsAndVariants(
 
     const { data: existingVariants, error: existingVariantsError } = await supabase
         .from('product_variants')
-        .select('id, option_signature, title')
+        .select('id, option_signature, title, sku')
         .eq('product_id', productId)
 
     if (existingVariantsError) {
@@ -430,6 +726,7 @@ async function syncProductOptionsAndVariants(
         const matchingVariant = variantRows.find((row) => row.id === variant.id)
             || variantRows.find((row) => row.option_signature && row.option_signature === variantIdentity.optionSignature)
             || variantRows.find((row) => row.title && row.title === variantIdentity.title)
+        const explicitSku = normalizeSku(variant.sku) ?? matchingVariant?.sku ?? undefined
         const variantPayload = {
             ...(matchingVariant?.id ? { id: matchingVariant.id } : {}),
             product_id: productId,
@@ -438,8 +735,7 @@ async function syncProductOptionsAndVariants(
             sellable_status: getVariantSellableStatus(productStatus),
             is_default: variantIndex === 0,
             variant_rank: variantIndex,
-            sku: normalizeSku(variant.sku),
-            barcode: variant.barcode || null,
+            barcode: variant.barcode?.trim() || null,
             price: Math.max(0, toFloat(variant.price)),
             compare_at_price: toNullableFloat(variant.compare_at_price),
             cost_price: toNullableFloat(variant.cost_price),
@@ -453,15 +749,7 @@ async function syncProductOptionsAndVariants(
             is_active: getVariantIsActive(productStatus),
         }
 
-        const { data: savedVariant, error: variantError } = await supabase
-            .from('product_variants')
-            .upsert(variantPayload)
-            .select('id')
-            .single()
-
-        if (variantError || !savedVariant) {
-            throw variantError || new Error(`Unable to save variant ${variant.id || variant.sku || ''}.`)
-        }
+        const savedVariant = await saveVariantRecord(supabase, variantPayload, explicitSku, 'upsert')
 
         syncedVariantIds.add(savedVariant.id)
 
@@ -554,6 +842,7 @@ type ExistingVariantRow = {
     id: string
     option_signature?: string | null
     title?: string | null
+    sku?: string | null
 }
 
 type SearchVariantsProductRow = {
@@ -721,154 +1010,69 @@ export async function deleteProduct(id: string) {
 export async function createProduct(formData: FormData) {
     await requireActionPermission('manage_products')
     const supabase = await createClient()
-    const { options, variants } = parseProductPayload(formData)
+    const submission = parseProductSubmission(formData, false)
 
-    if (options.length > 0 && variants.length === 0) {
-        return { error: 'At least one variant is required when product options are defined.' }
+    if ('error' in submission) {
+        return { error: submission.error }
     }
 
-    const parsed = BaseProductSchema.safeParse({
-        title: formData.get('title'),
-        slug: formData.get('slug'),
-        price: formData.get('price'),
-        compare_at_price: formData.get('compare_at_price'),
-        cost_price: formData.get('cost_price'),
-        quantity: formData.get('quantity'),
-        reorder_point: formData.get('reorder_point'),
-        category_id: formData.get('category_id') || null,
-        sku: formData.get('sku'),
-    })
-
-    if (!parsed.success) {
-        return { error: parsed.error.issues[0]?.message || 'Invalid product data' }
-    }
-
-    const product = {
-        title: formData.get('title') as string,
-        slug: parsed.data.slug,
-        description: formData.get('description') as string,
-
-        category_id: formData.get('category_id') as string || null,
-        tags: formData.get('tags') ? (formData.get('tags') as string).split(',').map(t => t.trim()) : [],
-        vendor: formData.get('vendor') as string,
-        status: formData.get('status') as string || 'draft',
-        seo_title: formData.get('seo_title') as string,
-        seo_description: formData.get('seo_description') as string,
-        // ERP / Jewellery / Clothes Fields
-        brand: formData.get('brand') as string,
-        origin_country: formData.get('origin_country') as string,
-        material: formData.get('material') as string,
-        care_instructions: formData.get('care_instructions') as string,
-        is_featured: formData.get('is_featured') === 'on',
-        features: formData.get('features') ? (formData.get('features') as string).split('\n').filter(f => f.trim() !== '') : [],
-        // Jewellery & Clothing Specifics
-        gender: formData.get('gender') as string,
-        collection: formData.get('collection') as string,
-        is_customizable: formData.get('is_customizable') === 'on',
-        customization_template: formData.get('customization_template') ? JSON.parse(formData.get('customization_template') as string) : {},
-        warranty_period: formData.get('warranty_period') as string,
-        // Shipping
-        shipping_class: formData.get('shipping_class') as string || 'standard',
-        return_policy: formData.get('return_policy') as string,
-        is_free_delivery: formData.get('is_free_delivery') === 'on',
-    }
+    const { options, variants, parsed, product } = submission
 
     // 1. Create Product
-    const { data: newProduct, error } = await supabase
-        .from('products')
-        .insert(product)
-        .select()
-        .single()
-
-    if (error) {
-        console.error('Error creating product:', error)
-        return { error: error.message }
+    const savedProduct = await saveProductRowWithOptionalColumnFallback(supabase, product)
+    if ('error' in savedProduct) {
+        console.error('Error creating product:', savedProduct.error)
+        return { error: savedProduct.error }
     }
 
     // Basic logic: If we have options, we create them and the variants.
     // If NOT, we create a default single variant (Simple Product).
+    const productStatus = String(product.status || 'draft')
 
     if (options.length > 0 && variants.length > 0) {
         try {
-            await syncProductOptionsAndVariants(supabase, newProduct.id, options, variants, product.status)
+            await syncProductOptionsAndVariants(supabase, savedProduct.id, options, variants, productStatus)
         } catch (error: unknown) {
             console.error('Error creating product variants:', error)
-            await supabase.from('products').delete().eq('id', newProduct.id)
+            await supabase.from('products').delete().eq('id', savedProduct.id)
             return { error: getErrorMessage(error, 'Unable to save product variants.') }
         }
     } else {
-        // --- SIMPLE PRODUCT (DEFAULT VARIANT) ---
-        const variant = {
-            product_id: newProduct.id,
+        const variantPayload = {
+            product_id: savedProduct.id,
             title: 'Default Variant',
             option_signature: null,
-            sellable_status: getVariantSellableStatus(product.status),
+            sellable_status: getVariantSellableStatus(productStatus),
             is_default: true,
             variant_rank: 0,
-            sku: normalizeSku(parsed.data.sku),
-            barcode: (formData.get('barcode') as string) || null,
-            price: parsed.data.price,
-            compare_at_price: parsed.data.compare_at_price || null,
-            cost_price: parsed.data.cost_price || null,
+            barcode: normalizeOptionalText(formData.get('barcode')),
+            price: parsed.price,
+            compare_at_price: parsed.compare_at_price || null,
+            cost_price: parsed.cost_price || null,
             allow_preorder: formData.get('allow_preorder') === 'on',
-            is_active: getVariantIsActive(product.status)
+            is_active: getVariantIsActive(productStatus),
         }
 
-        const { data: newVariant, error: variantError } = await supabase
-            .from('product_variants')
-            .insert(variant)
-            .select()
-            .single()
-
-        if (variantError) {
-            console.error('Error creating variant:', variantError)
-        } else {
-            // Inventory
-            const quantity = parsed.data.quantity
-            const reorderPoint = parsed.data.reorder_point
-            const binLocation = formData.get('bin_location') as string
-            const { data: location } = await supabase.from('locations').select('id').limit(1).single()
-
-            if (location) {
-                const { error: inventoryError } = await supabase
-                    .from('inventory_items')
-                    .insert({
-                        variant_id: newVariant.id,
-                        location_id: location.id,
-                        available_quantity: quantity,
-                        reorder_point: reorderPoint,
-                        bin_location: binLocation || null
-                    })
-                if (inventoryError) console.error('Error creating inventory:', inventoryError)
-            }
-        }
-    }
-
-    // 4. Handle Images (Product Level for now)
-    const imagesJSON = formData.get('images') as string
-    if (imagesJSON) {
         try {
-            const images = JSON.parse(imagesJSON) as string[]
-            if (images.length > 0) {
-                const mediaInserts = images.map((url, index) => ({
-                    product_id: newProduct.id,
-                    media_url: url,
-                    position: index + 1,
-                    media_type: 'image'
-                }))
-
-                const { error: mediaError } = await supabase
-                    .from('product_media')
-                    .insert(mediaInserts)
-
-                if (mediaError) {
-                    console.error('Error adding media:', mediaError)
-                }
-            }
-        } catch (e) {
-            console.error('Error parsing images JSON:', e)
+            const newVariant = await saveVariantRecord(supabase, variantPayload, normalizeSku(parsed.sku), 'insert')
+            const locationId = await getDefaultLocationId(supabase)
+            await syncVariantInventory(
+                supabase,
+                newVariant.id,
+                locationId,
+                parsed.quantity,
+                parsed.reorder_point,
+                normalizeOptionalText(formData.get('bin_location'))
+            )
+        } catch (error: unknown) {
+            console.error('Error creating default variant/inventory:', error)
+            await supabase.from('products').delete().eq('id', savedProduct.id)
+            return { error: getErrorMessage(error, 'Unable to save default product variant.') }
         }
     }
+
+    // 4. Handle Images (Product Level)
+    await syncProductMedia(supabase, savedProduct.id, formData.get('images'), false)
 
     revalidatePath('/admin/products')
     redirect('/admin/products')
@@ -1097,72 +1301,33 @@ export async function getProductById(id: string) {
 export async function updateProduct(id: string, formData: FormData) {
     await requireActionPermission('manage_products')
     const supabase = await createClient()
-    const { options, variants } = parseProductPayload(formData)
+    const submission = parseProductSubmission(formData, true)
 
-    if (options.length > 0 && variants.length === 0) {
-        return { error: 'At least one variant is required when product options are defined.' }
+    if ('error' in submission) {
+        return { error: submission.error }
     }
 
-    const parsed = BaseProductSchema.safeParse({
-        title: formData.get('title'),
-        slug: formData.get('slug'),
-        price: formData.get('price'),
-        compare_at_price: formData.get('compare_at_price'),
-        cost_price: formData.get('cost_price'),
-        quantity: formData.get('quantity'),
-        reorder_point: formData.get('reorder_point'),
-        category_id: formData.get('category_id') || null,
-        sku: formData.get('sku'),
-    })
+    const { options, variants, parsed, product } = submission
 
-    if (!parsed.success) {
-        return { error: parsed.error.issues[0]?.message || 'Invalid product data' }
+    const updatedProduct = await saveProductRowWithOptionalColumnFallback(supabase, product, id)
+    if ('error' in updatedProduct) {
+        return { error: updatedProduct.error }
     }
 
-    const product = {
-        title: formData.get('title') as string,
-        slug: parsed.data.slug,
-        description: formData.get('description') as string,
-        category_id: formData.get('category_id') as string || null,
-        tags: formData.get('tags') ? (formData.get('tags') as string).split(',').map(t => t.trim()) : [],
-        vendor: formData.get('vendor') as string,
-        status: formData.get('status') as string || 'draft',
-        seo_title: formData.get('seo_title') as string,
-        seo_description: formData.get('seo_description') as string,
-        brand: formData.get('brand') as string,
-        origin_country: formData.get('origin_country') as string,
-        material: formData.get('material') as string,
-        care_instructions: formData.get('care_instructions') as string,
-        is_featured: formData.get('is_featured') === 'on',
-        features: formData.get('features') ? (formData.get('features') as string).split('\n').filter(f => f.trim() !== '') : [],
-        gender: formData.get('gender') as string,
-        collection: formData.get('collection') as string,
-        is_customizable: formData.get('is_customizable') === 'on',
-        customization_template: formData.get('customization_template') ? JSON.parse(formData.get('customization_template') as string) : {},
-        warranty_period: formData.get('warranty_period') as string,
-        shipping_class: formData.get('shipping_class') as string || 'standard',
-        return_policy: formData.get('return_policy') as string,
-        is_free_delivery: formData.get('is_free_delivery') === 'on',
-        updated_at: new Date().toISOString()
-    }
-
-    const { error } = await supabase.from('products').update(product).eq('id', id)
-    if (error) return { error: error.message }
+    const productStatus = String(product.status || 'draft')
 
     if (options.length > 0) {
         try {
-            await syncProductOptionsAndVariants(supabase, id, options, variants, product.status)
+            await syncProductOptionsAndVariants(supabase, id, options, variants, productStatus)
         } catch (error: unknown) {
             console.error('Error updating product variants:', error)
             return { error: getErrorMessage(error, 'Unable to update product variants.') }
         }
     } else {
-        // Simple product
         await supabase.from('product_options').delete().eq('product_id', id)
-        // Keep the first variant, delete the rest
         const { data: existingVariants } = await supabase
             .from('product_variants')
-            .select('id')
+            .select('id, sku')
             .eq('product_id', id)
             .order('is_default', { ascending: false })
             .order('variant_rank', { ascending: true })
@@ -1170,7 +1335,7 @@ export async function updateProduct(id: string, formData: FormData) {
         const mainVariantId = existingVariants && existingVariants.length > 0 ? existingVariants[0].id : crypto.randomUUID()
 
         if (existingVariants && existingVariants.length > 1) {
-            const idsToDelete = existingVariants.slice(1).map(ev => ev.id)
+            const idsToDelete = existingVariants.slice(1).map((ev) => ev.id)
             await supabase.from('product_variants').delete().in('id', idsToDelete)
         }
 
@@ -1180,65 +1345,41 @@ export async function updateProduct(id: string, formData: FormData) {
             .eq('product_id', id)
             .eq('is_default', true)
 
-        const variant = {
+        const explicitSku = normalizeSku(parsed.sku) ?? existingVariants?.[0]?.sku ?? undefined
+        const variantPayload = {
             id: mainVariantId,
             product_id: id,
             title: 'Default Variant',
             option_signature: null,
-            sellable_status: getVariantSellableStatus(product.status),
+            sellable_status: getVariantSellableStatus(productStatus),
             is_default: true,
             variant_rank: 0,
-            sku: normalizeSku(formData.get('sku') as string),
-            barcode: (formData.get('barcode') as string) || null,
-            price: parseFloat(formData.get('price') as string) || 0,
-            compare_at_price: formData.get('compare_at_price') ? parseFloat(formData.get('compare_at_price') as string) : null,
-            cost_price: formData.get('cost_price') ? parseFloat(formData.get('cost_price') as string) : null,
+            barcode: normalizeOptionalText(formData.get('barcode')),
+            price: parsed.price,
+            compare_at_price: parsed.compare_at_price || null,
+            cost_price: parsed.cost_price || null,
             allow_preorder: formData.get('allow_preorder') === 'on',
-            is_active: getVariantIsActive(product.status)
+            is_active: getVariantIsActive(productStatus),
         }
 
-        const { data: upsertedVariant, error: variantError } = await supabase.from('product_variants').upsert(variant).select().single()
-
-        if (!variantError && upsertedVariant) {
-            const quantity = parsed.data.quantity
-            const reorderPoint = parsed.data.reorder_point
-            const binLocation = formData.get('bin_location') as string
-            const { data: location } = await supabase.from('locations').select('id').limit(1).single()
-
-            if (location) {
-                const { data: existingInv } = await supabase.from('inventory_items').select('id').eq('variant_id', upsertedVariant.id).eq('location_id', location.id).single()
-                if (existingInv) {
-                    await supabase.from('inventory_items').update({
-                        available_quantity: quantity, reorder_point: reorderPoint, bin_location: binLocation || null
-                    }).eq('id', existingInv.id)
-                } else {
-                    await supabase.from('inventory_items').insert({
-                        variant_id: upsertedVariant.id, location_id: location.id, available_quantity: quantity, reorder_point: reorderPoint, bin_location: binLocation || null
-                    })
-                }
-            }
-        }
-    }
-
-    // Handle Images
-    const imagesJSON = formData.get('images') as string
-    if (imagesJSON) {
         try {
-            const images = JSON.parse(imagesJSON) as string[]
-            await supabase.from('product_media').delete().eq('product_id', id)
-            if (images.length > 0) {
-                const mediaInserts = images.map((url, index) => ({
-                    product_id: id,
-                    media_url: url,
-                    position: index + 1,
-                    media_type: 'image'
-                }))
-                await supabase.from('product_media').insert(mediaInserts)
-            }
-        } catch (e) {
-            console.error('Error parsing images JSON:', e)
+            const upsertedVariant = await saveVariantRecord(supabase, variantPayload, explicitSku, 'upsert')
+            const locationId = await getDefaultLocationId(supabase)
+            await syncVariantInventory(
+                supabase,
+                upsertedVariant.id,
+                locationId,
+                parsed.quantity,
+                parsed.reorder_point,
+                normalizeOptionalText(formData.get('bin_location'))
+            )
+        } catch (error: unknown) {
+            console.error('Error updating default variant:', error)
+            return { error: getErrorMessage(error, 'Unable to save default product variant.') }
         }
     }
+
+    await syncProductMedia(supabase, id, formData.get('images'), true)
 
     revalidatePath('/admin/products')
     revalidatePath(`/admin/products/${id}`)

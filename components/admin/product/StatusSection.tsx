@@ -51,7 +51,7 @@ export default function StatusSection({
                 </Select>
 
                 <div>
-                    <Label>Category *</Label>
+                    <Label>Category</Label>
                     <div className="space-y-3">
                         <Select
                             value={selectedParentId}
@@ -59,10 +59,9 @@ export default function StatusSection({
                                 setSelectedParentId(e.target.value)
                                 setSelectedSubCategoryId('')
                             }}
-                            required
                             disabled={loading}
                         >
-                            <option value="">Select Main Category</option>
+                            <option value="">Select Main Category (Optional)</option>
                             {categories.filter(c => !c.parent_id).map(c => (
                                 <option key={c.id} value={c.id}>{c.name}</option>
                             ))}

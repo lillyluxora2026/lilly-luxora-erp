@@ -41,10 +41,9 @@ export default function BasicInfoSection({ initialData }: { initialData?: { titl
                 <div className="space-y-4">
                     <Input
                         label="Title *"
-                        required
                         name="title"
                         type="text"
-                        placeholder="e.g. Premium Cotton T-Shirt"
+                        placeholder="e.g. Classic 18K Gold Necklace"
                         defaultValue={initialData?.title ?? undefined}
                         onChange={handleTitleChange}
                     />
@@ -52,10 +51,9 @@ export default function BasicInfoSection({ initialData }: { initialData?: { titl
                         <div className="space-y-1">
                             <Input
                                 label="Slug (URL Handle) *"
-                                required
                                 name="slug"
                                 type="text"
-                                placeholder="premium-cotton-t-shirt"
+                                placeholder="classic-18k-gold-necklace"
                                 value={slug}
                                 onChange={handleSlugChange}
                                 onBlur={handleSlugBlur}

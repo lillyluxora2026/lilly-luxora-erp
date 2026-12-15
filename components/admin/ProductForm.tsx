@@ -368,18 +368,22 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
     }, null)
 
     useEffect(() => {
-        getCategories().then(cats => {
-            setCategories(cats)
-            if (initialProduct?.category_id) {
-                const cat = cats.find(c => c.id === initialProduct.category_id)
-                if (cat?.parent_id) {
-                    setSelectedParentId(cat.parent_id)
-                    setSelectedSubCategoryId(cat.id)
-                } else if (cat) {
-                    setSelectedParentId(cat.id)
+        getCategories()
+            .then((cats) => {
+                setCategories(cats)
+                if (initialProduct?.category_id) {
+                    const cat = cats.find((c) => c.id === initialProduct.category_id)
+                    if (cat?.parent_id) {
+                        setSelectedParentId(cat.parent_id)
+                        setSelectedSubCategoryId(cat.id)
+                    } else if (cat) {
+                        setSelectedParentId(cat.id)
+                    }
                 }
-            }
-        })
+            })
+            .catch((error) => {
+                console.error('Failed to load categories:', error)
+            })
     }, [initialProduct])
 
     // Modal state for editing variant images
@@ -438,6 +442,15 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
         setVariants(newVariants)
     }
 
+    const showFormError = (message: string, targetStep?: number) => {
+        if (targetStep) {
+            setCurrentStep(targetStep)
+            window.scrollTo(0, 0)
+        }
+        setAlertMessage(message)
+        setAlertOpen(true)
+    }
+
     const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault()
 
@@ -445,32 +458,86 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
             return
         }
 
-        setLoading(true)
         const formData = new FormData(event.currentTarget)
+        const title = String(formData.get('title') ?? '').trim()
+        const slug = String(formData.get('slug') ?? '').trim()
 
-        // Validation for variants
-        if (options.length > 0 && variants.length === 0) {
-            setAlertMessage("Please add at least one option value to generate variants.")
-            setAlertOpen(true)
-            setLoading(false)
+        if (!title) {
+            showFormError('Please enter a Product Title in Step 1 (Basic Info).', 1)
             return
         }
+
+        if (!slug) {
+            showFormError('Please enter a URL Slug in Step 1 (Basic Info).', 1)
+            return
+        }
+
+        if (options.length > 0) {
+            const hasIncompleteOptions = options.some(
+                (opt) => !opt.name.trim() || opt.values.length === 0
+            )
+            if (hasIncompleteOptions || variants.length === 0) {
+                showFormError('Please name every option and add at least one value in Step 4 (Variants), or remove unused options.', 4)
+                return
+            }
+
+            const hasInvalidVariant = variants.some((variant) => {
+                const price = Number(variant.price)
+                const quantity = Number(variant.quantity)
+                return !Number.isFinite(price) || price < 0 || !Number.isFinite(quantity) || quantity < 0
+            })
+            if (hasInvalidVariant) {
+                showFormError('Every variant must have a non-negative Selling Price and On-hand Qty in Step 4 (Variants).', 4)
+                return
+            }
+        } else {
+            const rawPrice = String(formData.get('price') ?? '').trim()
+            const parsedPrice = Number(rawPrice)
+            if (!rawPrice || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+                showFormError('Please enter a valid Selling Price in Step 5 (Pricing & Stock).', 5)
+                return
+            }
+
+            const rawQuantity = String(formData.get('quantity') ?? '').trim()
+            const parsedQuantity = Number(rawQuantity)
+            if (rawQuantity !== '' && (!Number.isFinite(parsedQuantity) || parsedQuantity < 0)) {
+                showFormError('Quantity must be 0 or greater in Step 5 (Pricing & Stock).', 5)
+                return
+            }
+        }
+
+        setLoading(true)
+        setAlertMessage('')
 
         // Pass complex data as JSON strings
         formData.append('options', JSON.stringify(options))
         formData.append('variants', JSON.stringify(variants))
         formData.append('images', JSON.stringify(images))
 
-        const result = initialProduct
-            ? await updateProduct(initialProduct.id, formData)
-            : await createProduct(formData)
+        try {
+            const result = initialProduct
+                ? await updateProduct(initialProduct.id, formData)
+                : await createProduct(formData)
 
-        if (result?.error) {
-            setAlertMessage(result.error)
-            setAlertOpen(true)
+            if (result?.error) {
+                showFormError(result.error)
+            }
+        } catch (error: unknown) {
+            const digest =
+                typeof error === 'object' && error !== null && 'digest' in error
+                    ? String((error as { digest?: unknown }).digest || '')
+                    : ''
+            if (digest.startsWith('NEXT_REDIRECT')) {
+                throw error
+            }
+            showFormError(
+                error instanceof Error && error.message
+                    ? error.message
+                    : 'Unable to save product. Please try again.'
+            )
+        } finally {
+            setLoading(false)
         }
-
-        setLoading(false)
     }
 
     const handlePrimaryAction = () => {
@@ -556,7 +623,7 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
                 </nav>
             </div>
 
-            <form ref={formRef} onSubmit={handleSubmit} className="space-y-8 mt-[4.5rem]">
+            <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-8 mt-[4.5rem]">
 
                 {/* Step 1: Basic Info */}
                 <div className={currentStep === 1 ? 'block' : 'hidden'}>
@@ -633,9 +700,9 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                         <Input
                                             label="Price *"
-                                            required
                                             name="price"
                                             type="number"
+                                            min="0"
                                             step="0.01"
                                             placeholder="0.00"
                                             defaultValue={initialPrimaryVariant?.price ?? undefined}
@@ -672,12 +739,11 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
                                     <div className="space-y-6">
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                             <Input
-                                                label="SKU (Stock Keeping Unit) *"
-                                                required
+                                                label="SKU (Stock Keeping Unit)"
                                                 name="sku"
                                                 type="text"
                                                 placeholder="Auto-generated if blank"
-                                                helperText="Leave blank to auto-generate (Starts with CF-)."
+                                                helperText="Leave blank to auto-generate (e.g. LL000001)."
                                                 defaultValue={initialPrimaryVariant?.sku ?? undefined}
                                             />
                                             <Input
@@ -690,9 +756,9 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                                             <Input
                                                 label="Quantity *"
-                                                required
                                                 name="quantity"
                                                 type="number"
+                                                min="0"
                                                 defaultValue={initialPrimaryInventory?.available_quantity ?? 0}
                                             />
                                             <Input
@@ -773,6 +839,15 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
                     </div>
                 </div>
 
+                {alertMessage ? (
+                    <div
+                        role="alert"
+                        className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+                    >
+                        {alertMessage}
+                    </div>
+                ) : null}
+
                 {/* Navigation Buttons */}
                 <div className="pt-8 flex justify-between items-center bg-transparent mt-10 border-t border-gray-200">
                     <button
@@ -827,7 +902,7 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
                                     {variants.find(v => v.id === editingVariantId)?.title}
                                 </p>
                             </div>
-                            <button onClick={() => setEditingVariantId(null)} className="text-gray-400 hover:text-gray-600 p-1 rounded-full hover:bg-gray-100 transition-colors">
+                            <button type="button" onClick={() => setEditingVariantId(null)} className="text-gray-400 hover:text-gray-600 p-1 rounded-full hover:bg-gray-100 transition-colors">
                                 <X className="w-6 h-6" />
                             </button>
                         </div>
@@ -836,6 +911,7 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
                             {['general', 'pricing', 'inventory', 'shipping'].map((tab) => (
                                 <button
                                     key={tab}
+                                    type="button"
                                     onClick={() => setActiveVariantTab(tab)}
                                     className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors capitalize ${activeVariantTab === tab
                                         ? 'border-gray-900 text-gray-900'

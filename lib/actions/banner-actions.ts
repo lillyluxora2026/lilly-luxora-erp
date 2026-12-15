@@ -18,6 +18,22 @@ export type HomepageSlide = {
     mobileImageUrl: string
 }
 
+export type CategoryShowcaseMode = 'categories_with_promo' | 'categories_only' | 'custom_cards'
+
+export type CategoryShowcaseCard = {
+    name: string
+    href: string
+    description: string
+    image: string
+}
+
+export type CategoryShowcaseSettings = {
+    sectionTitle: string
+    mode: CategoryShowcaseMode
+    promoCard: CategoryShowcaseCard
+    customCards: CategoryShowcaseCard[]
+}
+
 export type BannerSettings = {
     slides: HomepageSlide[]
     announcement_bar_enabled: boolean
@@ -34,6 +50,7 @@ export type BannerSettings = {
     promise_cta_href: string
     promise_secondary_cta_label: string
     promise_secondary_cta_href: string
+    category_showcase: CategoryShowcaseSettings
 }
 
 type AppSettingsBannerRow = {
@@ -52,6 +69,7 @@ type AppSettingsBannerRow = {
     promise_cta_href?: string | null
     promise_secondary_cta_label?: string | null
     promise_secondary_cta_href?: string | null
+    category_showcase?: unknown
     hero_badge_text?: string | null
     hero_title?: string | null
     hero_highlight_text?: string | null
@@ -93,6 +111,99 @@ const defaultBannerSettings: BannerSettings = {
     promise_cta_href: '/products?sort=new',
     promise_secondary_cta_label: 'Our Story',
     promise_secondary_cta_href: '/about',
+    category_showcase: {
+        sectionTitle: 'Shop by Category',
+        mode: 'categories_with_promo',
+        promoCard: {
+            name: 'Under ₹1,799',
+            href: '/products?maxPrice=1799',
+            description: 'Curated layering essentials, charm pendants, and signature everyday gifts under ₹1,799.',
+            image: 'https://res.cloudinary.com/zivp4yyq/image/upload/f_auto/q_auto/IMG_20261118_113334.jpg.jpg',
+        },
+        customCards: [
+            {
+                name: 'Necklaces',
+                href: '/category/necklaces',
+                description: 'Delicate clover pendants, timeless chains, and layered statement necklaces in 18K PVD gold.',
+                image: 'https://res.cloudinary.com/zivp4yyq/image/upload/f_auto/q_auto/IMG_20261118_113317.jpg.jpg',
+            },
+            {
+                name: 'Bracelets',
+                href: '/category/bracelets',
+                description: 'Waterproof charm chains, sculpted cuffs, and timeless wrist stacks made to never tarnish.',
+                image: 'https://res.cloudinary.com/zivp4yyq/image/upload/f_auto/q_auto/IMG_20261118_113451.jpg.jpg',
+            },
+            {
+                name: 'Earrings',
+                href: '/category/earrings',
+                description: 'Sculpted hoops, huggies, and sparkling studs crafted for waterproof everyday comfort.',
+                image: 'https://res.cloudinary.com/zivp4yyq/image/upload/f_auto/q_auto/IMG_20261118_113218.jpg.jpg',
+            },
+            {
+                name: 'Under ₹1,799',
+                href: '/products?maxPrice=1799',
+                description: 'Curated layering essentials, charm pendants, and signature everyday gifts under ₹1,799.',
+                image: 'https://res.cloudinary.com/zivp4yyq/image/upload/f_auto/q_auto/IMG_20261118_113334.jpg.jpg',
+            },
+        ],
+    },
+}
+
+function normalizeShowcaseCard(
+    row: Partial<CategoryShowcaseCard> | undefined,
+    fallback: CategoryShowcaseCard
+): CategoryShowcaseCard {
+    return {
+        name: pickEditableText(row?.name, fallback.name),
+        href: pickEditableText(row?.href, fallback.href),
+        description: pickEditableText(row?.description, fallback.description),
+        image: normalizeText(row?.image, fallback.image),
+    }
+}
+
+function parseCategoryShowcase(raw: unknown): CategoryShowcaseSettings {
+    const defaults = defaultBannerSettings.category_showcase
+    let obj: Partial<CategoryShowcaseSettings> | null = null
+
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        obj = raw as Partial<CategoryShowcaseSettings>
+    } else if (typeof raw === 'string' && raw.trim()) {
+        try {
+            const parsed = JSON.parse(raw)
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                obj = parsed as Partial<CategoryShowcaseSettings>
+            }
+        } catch {
+            obj = null
+        }
+    }
+
+    const rawMode = obj?.mode
+    const mode: CategoryShowcaseMode =
+        rawMode === 'categories_with_promo' || rawMode === 'categories_only' || rawMode === 'custom_cards'
+            ? rawMode
+            : defaults.mode
+
+    const rawCustomCards = Array.isArray(obj?.customCards) ? obj.customCards : []
+    const customCards = defaults.customCards.map((fallbackCard, index) => {
+        const candidate = rawCustomCards[index]
+        return normalizeShowcaseCard(
+            candidate && typeof candidate === 'object' ? (candidate as Partial<CategoryShowcaseCard>) : undefined,
+            fallbackCard
+        )
+    })
+
+    const promoSource =
+        obj?.promoCard && typeof obj.promoCard === 'object'
+            ? (obj.promoCard as Partial<CategoryShowcaseCard>)
+            : undefined
+
+    return {
+        sectionTitle: normalizeText(obj?.sectionTitle, defaults.sectionTitle),
+        mode,
+        promoCard: normalizeShowcaseCard(promoSource, defaults.promoCard),
+        customCards,
+    }
 }
 
 function normalizeText(value: string | null | undefined, fallback = '') {
@@ -202,6 +313,7 @@ export async function getBannerSettings(): Promise<BannerSettings> {
             data.promise_secondary_cta_href,
             defaultBannerSettings.promise_secondary_cta_href
         ),
+        category_showcase: parseCategoryShowcase(data.category_showcase),
     }
 }
 
@@ -229,6 +341,16 @@ export async function updateBannerSettings(formData: FormData) {
         }
     }
 
+    let categoryShowcase = defaultBannerSettings.category_showcase
+    const rawShowcase = formData.get('category_showcase')
+    if (typeof rawShowcase === 'string' && rawShowcase.trim()) {
+        try {
+            categoryShowcase = parseCategoryShowcase(JSON.parse(rawShowcase))
+        } catch {
+            return { success: false, error: 'Category showcase payload is invalid.' }
+        }
+    }
+
     const primarySlide = slides[0] || defaultSlides[0]
 
     const basePayload = {
@@ -253,8 +375,7 @@ export async function updateBannerSettings(formData: FormData) {
         updated_at: new Date().toISOString(),
     }
 
-    const extendedPayload = {
-        ...basePayload,
+    const promiseCtaPayload = {
         promise_cta_label: pickEditableText(formData.get('promise_cta_label') as string | null, defaultBannerSettings.promise_cta_label),
         promise_cta_href: pickEditableText(formData.get('promise_cta_href') as string | null, defaultBannerSettings.promise_cta_href),
         promise_secondary_cta_label: pickEditableText(
@@ -267,33 +388,75 @@ export async function updateBannerSettings(formData: FormData) {
         ),
     }
 
-    const { error } = await supabase
-        .from('app_settings')
-        .update(extendedPayload)
-        .eq('id', current.id)
+    type OptionalGroup = 'category_showcase' | 'promise_cta'
+    const omittedGroups = new Set<OptionalGroup>()
+    let updateError: { code?: string | null; message?: string | null } | null = null
 
-    let warning: string | undefined
-    if (error) {
-        const looksLikeMissingPromiseCtaColumn =
+    // Retry while dropping unapplied migration columns so ERP updates still work before SQL runs.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+        const payload: Record<string, unknown> = { ...basePayload }
+        if (!omittedGroups.has('promise_cta')) {
+            Object.assign(payload, promiseCtaPayload)
+        }
+        if (!omittedGroups.has('category_showcase')) {
+            payload.category_showcase = categoryShowcase
+        }
+
+        const { error } = await supabase
+            .from('app_settings')
+            .update(payload)
+            .eq('id', current.id)
+
+        if (!error) {
+            updateError = null
+            break
+        }
+
+        updateError = error
+        const message = error.message || ''
+        const isMissingColumn =
             error.code === '42703' ||
             error.code === 'PGRST204' ||
-            /promise_.*cta_/i.test(error.message || '')
+            /category_showcase|promise_.*cta_/i.test(message)
 
-        if (!looksLikeMissingPromiseCtaColumn) {
+        if (!isMissingColumn) {
             return { success: false, error: error.message }
         }
 
-        const { error: fallbackError } = await supabase
-            .from('app_settings')
-            .update(basePayload)
-            .eq('id', current.id)
-
-        if (fallbackError) {
-            return { success: false, error: fallbackError.message }
+        if (/category_showcase/i.test(message) && !omittedGroups.has('category_showcase')) {
+            omittedGroups.add('category_showcase')
+            continue
         }
-
-        warning = 'Banner changes saved, but Brand Promise CTA buttons need the 20261211_add_banner_cta_fields.sql migration in Supabase.'
+        if (/promise_.*cta_/i.test(message) && !omittedGroups.has('promise_cta')) {
+            omittedGroups.add('promise_cta')
+            continue
+        }
+        if (!omittedGroups.has('category_showcase')) {
+            omittedGroups.add('category_showcase')
+            continue
+        }
+        if (!omittedGroups.has('promise_cta')) {
+            omittedGroups.add('promise_cta')
+            continue
+        }
+        break
     }
+
+    if (updateError) {
+        return { success: false, error: updateError.message || 'Could not update banner settings.' }
+    }
+
+    const missingNotes: string[] = []
+    if (omittedGroups.has('promise_cta')) {
+        missingNotes.push('Brand Promise CTA buttons need 20261211_add_banner_cta_fields.sql')
+    }
+    if (omittedGroups.has('category_showcase')) {
+        missingNotes.push('Shop by Category Showcase needs 20261214_add_category_showcase_settings.sql')
+    }
+    const warning =
+        missingNotes.length > 0
+            ? `Banner changes saved, except: ${missingNotes.join('; ')}. Run those migrations in Supabase.`
+            : undefined
 
     revalidatePath('/admin/banners')
     revalidatePath('/admin/settings')
