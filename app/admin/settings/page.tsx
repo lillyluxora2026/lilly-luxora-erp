@@ -52,9 +52,9 @@ const defaultSettings: SettingsFormState = {
     store_currency: 'INR',
     tax_rate: 18,
     gstin: '',
-    free_shipping_threshold: 799,
-    kerala_shipping_charge: 49,
-    other_states_shipping_charge: 59,
+    free_shipping_threshold: 999,
+    kerala_shipping_charge: 69,
+    other_states_shipping_charge: 69,
     invoice_template: defaultInvoiceTemplate,
 }
 
@@ -74,9 +74,9 @@ export default function SettingsPage() {
                     store_currency: data.store_currency || 'INR',
                     tax_rate: data.tax_rate || 0,
                     gstin: data.gstin || '',
-                    free_shipping_threshold: data.free_shipping_threshold ?? 799,
-                    kerala_shipping_charge: data.kerala_shipping_charge ?? 49,
-                    other_states_shipping_charge: data.other_states_shipping_charge ?? 59,
+                    free_shipping_threshold: data.free_shipping_threshold ?? 999,
+                    kerala_shipping_charge: data.kerala_shipping_charge ?? 69,
+                    other_states_shipping_charge: data.other_states_shipping_charge ?? 69,
                     invoice_template: normalizeInvoiceTemplate(data.invoice_template),
                 })
             }
