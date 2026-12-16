@@ -524,9 +524,10 @@ async function syncVariantInventory(
         .select('id')
         .eq('variant_id', variantId)
         .eq('location_id', locationId)
-        .single()
+        .limit(1)
+        .maybeSingle()
 
-    if (existingInventoryError && existingInventoryError.code !== 'PGRST116') {
+    if (existingInventoryError) {
         throw existingInventoryError
     }
 
@@ -545,6 +546,7 @@ async function syncVariantInventory(
                 available_quantity: inventoryPayload.available_quantity,
                 reorder_point: inventoryPayload.reorder_point,
                 bin_location: inventoryPayload.bin_location,
+                updated_at: new Date().toISOString(),
             })
             .eq('id', existingInventory.id)
 
