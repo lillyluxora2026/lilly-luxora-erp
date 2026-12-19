@@ -437,9 +437,18 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
     }
 
     const updateVariant = (index: number, field: keyof Variant, value: Variant[keyof Variant]) => {
-        const newVariants = [...variants]
-        newVariants[index] = { ...newVariants[index], [field]: value }
-        setVariants(newVariants)
+        setVariants((prev) =>
+            prev.map((variant, i) => (i === index ? { ...variant, [field]: value } : variant))
+        )
+    }
+
+    const applyToAllVariants = (field: 'price' | 'quantity', value: number) => {
+        setVariants((prev) => prev.map((variant) => ({ ...variant, [field]: value })))
+    }
+
+    const openVariantModal = (variantId: string, tab: 'general' | 'pricing' | 'inventory' | 'shipping' = 'general') => {
+        setActiveVariantTab(tab)
+        setEditingVariantId(variantId)
     }
 
     const showFormError = (message: string, targetStep?: number) => {
@@ -651,7 +660,8 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
                         addOptionValue={addOptionValue}
                         removeOptionValue={removeOptionValue}
                         updateVariant={updateVariant}
-                        setEditingVariantId={setEditingVariantId}
+                        applyToAllVariants={applyToAllVariants}
+                        openVariantModal={openVariantModal}
                     />
                 </div>
 
@@ -896,7 +906,7 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
                         <div className="flex justify-between items-center p-4 md:p-6 border-b border-gray-100">
                             <div>
                                 <h3 className="text-lg font-bold text-gray-900">
-                                    Variant Images
+                                    Edit Variant
                                 </h3>
                                 <p className="text-sm text-gray-500 max-w-sm truncate">
                                     {variants.find(v => v.id === editingVariantId)?.title}
@@ -929,18 +939,34 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
                                     <ImageUpload
                                         value={variants.find(v => v.id === editingVariantId)?.images || []}
                                         onChange={(url) => {
-                                            const index = variants.findIndex(v => v.id === editingVariantId)
-                                            if (index !== -1) {
-                                                const currentImages = variants[index].images || []
-                                                updateVariant(index, 'images', [...currentImages, url])
-                                            }
+                                            setVariants((prev) =>
+                                                prev.map((variant) => {
+                                                    if (variant.id !== editingVariantId) return variant
+                                                    const currentImages = variant.images || []
+                                                    if (currentImages.includes(url)) return variant
+                                                    return { ...variant, images: [...currentImages, url] }
+                                                })
+                                            )
                                         }}
                                         onRemove={(url) => {
-                                            const index = variants.findIndex(v => v.id === editingVariantId)
-                                            if (index !== -1) {
-                                                const currentImages = variants[index].images || []
-                                                updateVariant(index, 'images', currentImages.filter(img => img !== url))
-                                            }
+                                            setVariants((prev) =>
+                                                prev.map((variant) => {
+                                                    if (variant.id !== editingVariantId) return variant
+                                                    return {
+                                                        ...variant,
+                                                        images: (variant.images || []).filter((img) => img !== url),
+                                                    }
+                                                })
+                                            )
+                                        }}
+                                        onReorder={(newOrder) => {
+                                            setVariants((prev) =>
+                                                prev.map((variant) =>
+                                                    variant.id === editingVariantId
+                                                        ? { ...variant, images: newOrder }
+                                                        : variant
+                                                )
+                                            )
                                         }}
                                     />
                                     <Input

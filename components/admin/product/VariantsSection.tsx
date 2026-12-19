@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import Input from '@/components/ui/Input'
 import { Plus, Trash2, X, Image as ImageIcon, ChevronRight } from 'lucide-react'
 import { Option, Variant } from './types'
@@ -12,7 +12,8 @@ interface VariantsSectionProps {
     addOptionValue: (index: number, value: string) => void
     removeOptionValue: (optionIndex: number, valueIndex: number) => void
     updateVariant: (index: number, field: keyof Variant, value: Variant[keyof Variant]) => void
-    setEditingVariantId: React.Dispatch<React.SetStateAction<string | null>>
+    applyToAllVariants: (field: 'price' | 'quantity', value: number) => void
+    openVariantModal: (variantId: string, tab?: 'general' | 'pricing' | 'inventory' | 'shipping') => void
 }
 
 export default function VariantsSection({
@@ -24,8 +25,26 @@ export default function VariantsSection({
     addOptionValue,
     removeOptionValue,
     updateVariant,
-    setEditingVariantId
+    applyToAllVariants,
+    openVariantModal,
 }: VariantsSectionProps) {
+    const [optionInputs, setOptionInputs] = useState<Record<string, string>>({})
+    const [bulkPrice, setBulkPrice] = useState('')
+    const [bulkQuantity, setBulkQuantity] = useState('')
+
+    const commitOptionValue = (optionIndex: number, optionId: string) => {
+        const raw = optionInputs[optionId] || ''
+        const parts = raw
+            .split(',')
+            .map((part) => part.trim())
+            .filter(Boolean)
+
+        if (parts.length === 0) return
+
+        parts.forEach((part) => addOptionValue(optionIndex, part))
+        setOptionInputs((prev) => ({ ...prev, [optionId]: '' }))
+    }
+
     return (
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
             <div className="px-4 py-3 md:px-6 md:py-4 border-b border-gray-100 bg-gray-50/50 flex justify-between items-center">
@@ -46,10 +65,11 @@ export default function VariantsSection({
                     <div className="space-y-4">
                         {options.map((option, index) => (
                             <div key={option.id} className="relative group bg-white border border-gray-200 rounded-lg p-5 hover:border-gray-400 transition-colors">
-                                <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <div className="absolute top-2 right-2 opacity-70 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
                                     <button
                                         type="button"
                                         onClick={() => removeOption(index)}
+                                        title="Remove option"
                                         className="text-gray-400 hover:text-red-600 p-1"
                                     >
                                         <Trash2 className="w-4 h-4" />
@@ -81,23 +101,34 @@ export default function VariantsSection({
                                                 </span>
                                             ))}
 
-                                            <div className="relative">
+                                            <div className="flex items-center gap-1.5">
                                                 <input
                                                     type="text"
-                                                    placeholder="Add value & hit Enter..."
+                                                    value={optionInputs[option.id] ?? ''}
+                                                    onChange={(e) =>
+                                                        setOptionInputs((prev) => ({
+                                                            ...prev,
+                                                            [option.id]: e.target.value,
+                                                        }))
+                                                    }
+                                                    placeholder="Add value (e.g. Gold, Silver)"
+                                                    onBlur={() => commitOptionValue(index, option.id)}
                                                     onKeyDown={(e) => {
                                                         if (e.key === 'Enter') {
                                                             e.preventDefault()
-                                                            const val = e.currentTarget.value.trim()
-                                                            if (val) {
-                                                                addOptionValue(index, val)
-                                                                e.currentTarget.value = ''
-                                                            }
+                                                            commitOptionValue(index, option.id)
                                                         }
                                                     }}
-                                                    className="block w-48 bg-white text-gray-900 placeholder:text-gray-400 rounded-md border-gray-300 shadow-sm focus:border-gray-900 focus:ring-gray-900 text-xs py-1.5 pl-3 pr-8"
+                                                    className="block w-48 bg-white text-gray-900 placeholder:text-gray-400 rounded-md border-gray-300 shadow-sm focus:border-gray-900 focus:ring-gray-900 text-xs py-1.5 px-3"
                                                 />
-                                                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none">↵</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => commitOptionValue(index, option.id)}
+                                                    className="inline-flex items-center px-2.5 py-1.5 rounded-md text-xs font-medium bg-gray-900 text-white hover:bg-black transition-colors"
+                                                >
+                                                    <Plus className="w-3.5 h-3.5 mr-1" />
+                                                    Add
+                                                </button>
                                             </div>
                                         </div>
                                     </div>
@@ -114,11 +145,70 @@ export default function VariantsSection({
                 {/* Generated Variants Table */}
                 {options.length > 0 && variants.length > 0 && (
                     <div className="mt-8">
-                        <h4 className="text-sm font-medium text-gray-900 mb-4 flex items-center">
-                            <ChevronRight className="w-4 h-4 text-gray-900 mr-1" />
-                            Preview & Edit Variants
-                        </h4>
-                        <p className="text-xs text-gray-600 mb-3">Set the customer-facing selling price, SKU, and on-hand quantity per variant. Parent product quantity is not used when variants exist.</p>
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
+                            <div>
+                                <h4 className="text-sm font-medium text-gray-900 flex items-center">
+                                    <ChevronRight className="w-4 h-4 text-gray-900 mr-1" />
+                                    Preview &amp; Edit Variants ({variants.length})
+                                </h4>
+                                <p className="text-xs text-gray-600 mt-0.5">
+                                    Set the customer-facing selling price, SKU, on-hand quantity, and images per variant.
+                                </p>
+                            </div>
+
+                            {variants.length > 1 && (
+                                <div className="flex flex-wrap items-center gap-2 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+                                    <div className="flex items-center gap-1.5">
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            placeholder="Price"
+                                            value={bulkPrice}
+                                            onChange={(e) => setBulkPrice(e.target.value)}
+                                            className="w-24 rounded-md border-gray-300 text-xs py-1 px-2 focus:border-gray-900 focus:ring-gray-900"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const parsed = parseFloat(bulkPrice)
+                                                if (!isNaN(parsed) && parsed >= 0) {
+                                                    applyToAllVariants('price', parsed)
+                                                    setBulkPrice('')
+                                                }
+                                            }}
+                                            className="px-2 py-1 text-xs font-medium rounded border border-gray-300 bg-white hover:bg-gray-100 text-gray-700"
+                                        >
+                                            Apply Price
+                                        </button>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            placeholder="Qty"
+                                            value={bulkQuantity}
+                                            onChange={(e) => setBulkQuantity(e.target.value)}
+                                            className="w-20 rounded-md border-gray-300 text-xs py-1 px-2 focus:border-gray-900 focus:ring-gray-900"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const parsed = parseInt(bulkQuantity, 10)
+                                                if (!isNaN(parsed) && parsed >= 0) {
+                                                    applyToAllVariants('quantity', parsed)
+                                                    setBulkQuantity('')
+                                                }
+                                            }}
+                                            className="px-2 py-1 text-xs font-medium rounded border border-gray-300 bg-white hover:bg-gray-100 text-gray-700"
+                                        >
+                                            Apply Qty
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
                         <div className="border border-gray-200 rounded-lg overflow-hidden shadow-sm">
                             <div className="overflow-x-auto">
                                 <table className="min-w-full divide-y divide-gray-200">
@@ -128,13 +218,13 @@ export default function VariantsSection({
                                             <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-36">Selling Price *</th>
                                             <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-40">SKU</th>
                                             <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-24">On-hand Qty *</th>
-                                            <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Images</th>
+                                            <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Images &amp; Details</th>
                                         </tr>
                                     </thead>
                                     <tbody className="bg-white divide-y divide-gray-200">
                                         {variants.map((variant, index) => (
                                             <tr key={variant.id || variant.option_signature || index} className="hover:bg-gray-50/50 transition-colors">
-                                                <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900 pl-6 border-r border-transparent">
+                                                <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900 pl-6">
                                                     {variant.title}
                                                 </td>
                                                 <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
@@ -142,22 +232,22 @@ export default function VariantsSection({
                                                         <div className="absolute inset-y-0 left-0 pl-2 flex items-center pointer-events-none">
                                                             <span className="text-gray-500 sm:text-xs">₹</span>
                                                         </div>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                step="0.01"
-                                                value={variant.price}
-                                                onChange={(e) => {
-                                                    const next = e.target.value === '' ? 0 : parseFloat(e.target.value)
-                                                    updateVariant(index, 'price', isNaN(next) ? 0 : next)
-                                                }}
-                                                className="block w-full pl-6 rounded-md border-gray-300 focus:border-gray-900 focus:ring-gray-900 sm:text-sm py-1"
-                                            />
-                                        </div>
-                                    </td>
-                                    <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                                        <input
-                                            type="text"
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            step="0.01"
+                                                            value={variant.price}
+                                                            onChange={(e) => {
+                                                                const next = e.target.value === '' ? 0 : parseFloat(e.target.value)
+                                                                updateVariant(index, 'price', isNaN(next) ? 0 : next)
+                                                            }}
+                                                            className="block w-full pl-6 rounded-md border-gray-300 focus:border-gray-900 focus:ring-gray-900 sm:text-sm py-1"
+                                                        />
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                    <input
+                                                        type="text"
                                                         value={variant.sku}
                                                         onChange={(e) => updateVariant(index, 'sku', e.target.value)}
                                                         className="block w-full rounded-md border-gray-300 focus:border-gray-900 focus:ring-gray-900 sm:text-sm py-1"
@@ -169,31 +259,41 @@ export default function VariantsSection({
                                                         min="0"
                                                         value={variant.quantity}
                                                         onChange={(e) => {
-                                                            const next = e.target.value === '' ? 0 : parseInt(e.target.value)
+                                                            const next = e.target.value === '' ? 0 : parseInt(e.target.value, 10)
                                                             updateVariant(index, 'quantity', isNaN(next) ? 0 : next)
                                                         }}
                                                         className="block w-full rounded-md border-gray-300 focus:border-gray-900 focus:ring-gray-900 sm:text-sm py-1"
                                                     />
                                                 </td>
                                                 <td className="px-4 py-3 whitespace-nowrap text-sm text-center">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setEditingVariantId(variant.id)}
-                                                        className={`inline-flex items-center px-2.5 py-1.5 border text-xs font-medium rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-900 ${variant.images.length > 0
-                                                            ? 'border-transparent text-gray-900 bg-gray-100 hover:bg-gray-200'
-                                                            : 'border-gray-300 text-gray-700 bg-white hover:bg-gray-50'
-                                                            }`}
-                                                    >
-                                                        <ImageIcon className="w-3.5 h-3.5 mr-1.5" />
-                                                        {variant.images.length > 0 ? `${variant.images.length}` : 'Add'}
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setEditingVariantId(variant.id)}
-                                                        className="ml-2 text-gray-900 hover:text-black text-xs font-medium"
-                                                    >
-                                                        Edit Details
-                                                    </button>
+                                                    <div className="inline-flex items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openVariantModal(variant.id, 'general')}
+                                                            className={`inline-flex items-center px-2.5 py-1.5 border text-xs font-medium rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-900 ${variant.images.length > 0
+                                                                ? 'border-transparent text-gray-900 bg-gray-100 hover:bg-gray-200'
+                                                                : 'border-gray-300 text-gray-700 bg-white hover:bg-gray-50'
+                                                                }`}
+                                                        >
+                                                            {variant.images[0] ? (
+                                                                <img
+                                                                    src={variant.images[0]}
+                                                                    alt={variant.title}
+                                                                    className="w-4 h-4 rounded object-cover mr-1.5 border border-gray-300"
+                                                                />
+                                                            ) : (
+                                                                <ImageIcon className="w-3.5 h-3.5 mr-1.5" />
+                                                            )}
+                                                            {variant.images.length > 0 ? `${variant.images.length}` : 'Add'}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openVariantModal(variant.id, 'pricing')}
+                                                            className="text-gray-700 hover:text-black text-xs font-medium underline-offset-2 hover:underline"
+                                                        >
+                                                            Details
+                                                        </button>
+                                                    </div>
                                                 </td>
                                             </tr>
                                         ))}
