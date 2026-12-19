@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase';
 import type { PermissionKey } from '@/lib/permissions';
@@ -8,18 +9,31 @@ type UserProfile = {
   is_active: boolean;
 };
 
-type PermissionRow = {
-  permission:
+type NestedRolePermissionsRow = {
+  id: string;
+  role_id: string | null;
+  is_active: boolean;
+  role?:
     | {
-        key: PermissionKey;
+        role_permissions?: Array<{
+          permission:
+            | { key: PermissionKey }
+            | Array<{ key: PermissionKey }>
+            | null;
+        }> | null;
       }
     | Array<{
-        key: PermissionKey;
+        role_permissions?: Array<{
+          permission:
+            | { key: PermissionKey }
+            | Array<{ key: PermissionKey }>
+            | null;
+        }> | null;
       }>
     | null;
 };
 
-export async function getCurrentAccess() {
+export const getCurrentAccess = cache(async () => {
   const supabase = await createClient();
   const {
     data: { user },
@@ -30,26 +44,42 @@ export async function getCurrentAccess() {
     return { user: null, profile: null, permissions: [] as PermissionKey[] };
   }
 
-  const { data: profile } = await supabase
+  const { data: profileRow } = await supabase
     .from('users')
-    .select('id, role_id, is_active')
+    .select(`
+      id,
+      role_id,
+      is_active,
+      role:roles (
+        role_permissions (
+          permission:permissions (
+            key
+          )
+        )
+      )
+    `)
     .eq('id', user.id)
     .maybeSingle();
 
-  if (!profile?.role_id) {
-    return { user, profile: profile as UserProfile | null, permissions: [] as PermissionKey[] };
+  if (!profileRow) {
+    return { user, profile: null, permissions: [] as PermissionKey[] };
   }
 
-  const { data: permissionRows } = await supabase
-    .from('role_permissions')
-    .select(`
-      permission:permissions (
-        key
-      )
-    `)
-    .eq('role_id', profile.role_id);
+  const typedRow = profileRow as unknown as NestedRolePermissionsRow;
+  const profile: UserProfile = {
+    id: typedRow.id,
+    role_id: typedRow.role_id,
+    is_active: typedRow.is_active,
+  };
 
-  const permissions = ((permissionRows || []) as unknown as PermissionRow[])
+  if (!profile.role_id) {
+    return { user, profile, permissions: [] as PermissionKey[] };
+  }
+
+  const roleObj = Array.isArray(typedRow.role) ? typedRow.role[0] : typedRow.role;
+  const rolePermissions = roleObj?.role_permissions || [];
+
+  const permissions = rolePermissions
     .flatMap((row) => {
       if (Array.isArray(row.permission)) {
         return row.permission.map((item) => item.key);
@@ -59,8 +89,8 @@ export async function getCurrentAccess() {
     })
     .filter((value): value is PermissionKey => Boolean(value));
 
-  return { user, profile: profile as UserProfile, permissions };
-}
+  return { user, profile, permissions };
+});
 
 export async function requireAuthenticatedAdmin() {
   const access = await getCurrentAccess();
