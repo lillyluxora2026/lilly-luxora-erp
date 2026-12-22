@@ -258,7 +258,11 @@ const generateCombinations = (
     return combinations
 }
 
-const regenerateVariants = (nextOptions: Option[], currentVariants: Variant[]): Variant[] => {
+const regenerateVariants = (
+    nextOptions: Option[],
+    currentVariants: Variant[],
+    removedSignatures: Set<string> = new Set()
+): Variant[] => {
     const validOptions = nextOptions.filter((option) => option.name.trim() && option.values.length > 0)
 
     const uniqueOptionNames = new Set<string>()
@@ -276,9 +280,12 @@ const regenerateVariants = (nextOptions: Option[], currentVariants: Variant[]): 
     const combos = generateCombinations(deduplicatedOptions)
     const optionOrder = deduplicatedOptions.map((option) => option.name)
 
-    return combos.map((combo) => {
+    return combos.reduce<Variant[]>((acc, combo) => {
         const title = Object.values(combo).join(' / ')
         const optionSignature = buildVariantOptionSignature(combo, optionOrder)
+        if (optionSignature && removedSignatures.has(optionSignature)) {
+            return acc
+        }
         const valueSignature = buildVariantValueSignature(Object.values(combo))
         
         let isExactMatch = true
@@ -306,16 +313,17 @@ const regenerateVariants = (nextOptions: Option[], currentVariants: Variant[]): 
         }
 
         if (existing) {
-            return {
+            acc.push({
                 ...existing,
                 id: isExactMatch ? existing.id : crypto.randomUUID(),
                 title,
                 option_signature: optionSignature,
                 options: combo,
-            }
+            })
+            return acc
         }
 
-        return {
+        acc.push({
             id: crypto.randomUUID(),
             title,
             option_signature: optionSignature,
@@ -336,8 +344,9 @@ const regenerateVariants = (nextOptions: Option[], currentVariants: Variant[]): 
             reorder_point: 10,
             bin_location: '',
             allow_preorder: false,
-        }
-    })
+        })
+        return acc
+    }, [])
 }
 
 export default function ProductForm({ initialProduct }: { initialProduct?: InitialProduct }) {
@@ -352,6 +361,28 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
     )
     const [options, setOptions] = useState<Option[]>(() => hydrateOptions(initialProduct))
     const [variants, setVariants] = useState<Variant[]>(() => hydrateVariants(initialProduct))
+    const [removedSignatures, setRemovedSignatures] = useState<Set<string>>(() => {
+        const initialOpts = hydrateOptions(initialProduct).filter((o) => o.name.trim() && o.values.length > 0)
+        const initialVars = hydrateVariants(initialProduct)
+        if (initialOpts.length === 0 || initialVars.length === 0) {
+            return new Set()
+        }
+        const optionOrder = initialOpts.map((o) => o.name)
+        const existingSigs = new Set(
+            initialVars
+                .map((v) => v.option_signature || buildVariantOptionSignature(v.options, optionOrder))
+                .filter((sig): sig is string => Boolean(sig))
+        )
+        const allCombos = generateCombinations(initialOpts)
+        const missing = new Set<string>()
+        for (const combo of allCombos) {
+            const sig = buildVariantOptionSignature(combo, optionOrder)
+            if (sig && !existingSigs.has(sig)) {
+                missing.add(sig)
+            }
+        }
+        return missing
+    })
     const [categories, setCategories] = useState<Category[]>([])
     const [selectedParentId, setSelectedParentId] = useState<string>('')
     const [selectedSubCategoryId, setSelectedSubCategoryId] = useState<string>('')
@@ -393,9 +424,30 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
     const [alertOpen, setAlertOpen] = useState(false)
     const [alertMessage, setAlertMessage] = useState('')
 
-    const syncOptionsAndVariants = (nextOptions: Option[]) => {
+    const syncOptionsAndVariants = (nextOptions: Option[], nextRemoved: Set<string> = removedSignatures) => {
         setOptions(nextOptions)
-        setVariants((currentVariants) => regenerateVariants(nextOptions, currentVariants))
+        setVariants((currentVariants) => regenerateVariants(nextOptions, currentVariants, nextRemoved))
+    }
+
+    const removeVariantRow = (variantId: string) => {
+        const target = variants.find((v) => v.id === variantId)
+        if (!target) return
+        const optionOrder = options.filter((o) => o.name.trim()).map((o) => o.name)
+        const sig = target.option_signature || buildVariantOptionSignature(target.options, optionOrder)
+        if (sig) {
+            setRemovedSignatures((prev) => {
+                const next = new Set(prev)
+                next.add(sig)
+                return next
+            })
+        }
+        setVariants((prev) => prev.filter((v) => v.id !== variantId))
+    }
+
+    const restoreAllVariants = () => {
+        const empty = new Set<string>()
+        setRemovedSignatures(empty)
+        setVariants((currentVariants) => regenerateVariants(options, currentVariants, empty))
     }
 
     const addOption = () => {
@@ -442,8 +494,12 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
         )
     }
 
-    const applyToAllVariants = (field: 'price' | 'quantity', value: number) => {
-        setVariants((prev) => prev.map((variant) => ({ ...variant, [field]: value })))
+    const applyToVariants = (field: 'price' | 'quantity', value: number, targetIds?: Set<string>) => {
+        setVariants((prev) =>
+            prev.map((variant) =>
+                !targetIds || targetIds.has(variant.id) ? { ...variant, [field]: value } : variant
+            )
+        )
     }
 
     const openVariantModal = (variantId: string, tab: 'general' | 'pricing' | 'inventory' | 'shipping' = 'general') => {
@@ -660,7 +716,9 @@ export default function ProductForm({ initialProduct }: { initialProduct?: Initi
                         addOptionValue={addOptionValue}
                         removeOptionValue={removeOptionValue}
                         updateVariant={updateVariant}
-                        applyToAllVariants={applyToAllVariants}
+                        removeVariantRow={removeVariantRow}
+                        restoreAllVariants={restoreAllVariants}
+                        applyToVariants={applyToVariants}
                         openVariantModal={openVariantModal}
                     />
                 </div>
