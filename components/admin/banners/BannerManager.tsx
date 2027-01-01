@@ -509,6 +509,7 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                                         <div className="space-y-3">
                                             <label className="block text-sm font-medium text-gray-700">Desktop Banner Image</label>
                                             <ImageUpload
+                                                key={`slide-${selectedSlideIndex}-desktop`}
                                                 value={selectedSlide.imageUrl ? [selectedSlide.imageUrl] : []}
                                                 onChange={(url) => updateSlide(selectedSlideIndex, { imageUrl: url })}
                                                 onRemove={() => updateSlide(selectedSlideIndex, { imageUrl: '' })}
@@ -527,6 +528,7 @@ export default function BannerManager({ initialSettings }: BannerManagerProps) {
                                         <div className="space-y-3">
                                             <label className="block text-sm font-medium text-gray-700">Mobile Banner Image</label>
                                             <ImageUpload
+                                                key={`slide-${selectedSlideIndex}-mobile`}
                                                 value={selectedSlide.mobileImageUrl ? [selectedSlide.mobileImageUrl] : []}
                                                 onChange={(url) => updateSlide(selectedSlideIndex, { mobileImageUrl: url })}
                                                 onRemove={() => updateSlide(selectedSlideIndex, { mobileImageUrl: '' })}

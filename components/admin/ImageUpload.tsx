@@ -18,13 +18,16 @@ interface ImageUploadProps {
 const ImageUpload: React.FC<ImageUploadProps> = ({ value, onChange, onRemove, onReorder }) => {
     const images = Array.isArray(value) ? value : value ? [value] : [];
 
+    const onChangeRef = useRef(onChange);
+    onChangeRef.current = onChange;
+
     // Drag state
     const dragIndex = useRef<number | null>(null);
     const [dragOver, setDragOver] = useState<number | null>(null);
 
     const onUpload = (result: CloudinaryUploadWidgetResults) => {
         if (result.info && typeof result.info !== 'string' && result.info.secure_url) {
-            onChange(result.info.secure_url);
+            onChangeRef.current(result.info.secure_url);
         }
     };
 
