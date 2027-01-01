@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { createClient } from '@/lib/supabase';
 import { Package, ShoppingBag, User, TrendingUp, Activity } from 'lucide-react';
 import Link from 'next/link';
+import LiveVisitorsCard from '@/components/admin/LiveVisitorsCard';
 
 function StatsSkeleton() {
     return (
@@ -47,7 +48,6 @@ async function DashboardStats() {
         usersCount = Number(dashboardRows[0].users_count || 0);
         revenueTotal = Number(dashboardRows[0].revenue_ytd || 0);
     } else {
-        const startOfYear = new Date(new Date().getFullYear(), 0, 1).toISOString();
         const [
             { count: fallbackProductsCount },
             { count: fallbackOrdersCount },
@@ -59,8 +59,7 @@ async function DashboardStats() {
             supabase.from('users').select('id', { count: 'exact', head: true }),
             supabase
                 .from('orders')
-                .select('payment_status, financial_status, total_amount, grand_total')
-                .gte('created_at', startOfYear),
+                .select('payment_status, financial_status, total_amount, grand_total'),
         ]);
 
         productsCount = fallbackProductsCount || 0;
@@ -72,7 +71,10 @@ async function DashboardStats() {
                 return sum;
             }
 
-            return sum + (Number(row.total_amount ?? row.grand_total) || 0);
+            const orderTotal = Number(row.grand_total) > 0
+                ? Number(row.grand_total)
+                : (Number(row.total_amount) || 0);
+            return sum + orderTotal;
         }, 0);
     }
 
@@ -80,11 +82,12 @@ async function DashboardStats() {
         { label: 'Total Products', value: productsCount },
         { label: 'Total Orders', value: ordersCount },
         { label: 'Total Users', value: usersCount },
-        { label: 'Revenue (YTD)', value: `₹${revenueTotal.toFixed(2)}` },
+        { label: 'Total Revenue', value: `₹${revenueTotal.toFixed(2)}` },
     ];
 
     return (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6">
+            <LiveVisitorsCard />
             {stats.map((stat) => (
                 <div key={stat.label} className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
                     <p className="text-sm font-medium text-gray-500">{stat.label}</p>
